@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.4.1] — expandable subworkflows - 2026-12-05
+
 ### Added
 
 - Studio expands `core.Subworkflow` nodes inline: the chevron on the node shows the nested nodes and edges in a read-only container, nested subworkflows expand recursively, and the same control collapses the view again. The expansion participates in Fit-to-content without changing the workflow document.
