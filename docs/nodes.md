@@ -192,12 +192,11 @@ Nesting is limited to eight levels. A nested failure fails this node, so a
 authored configuration, not from the resolved template view; only `iterations`,
 `while`, `until` and `output_var` are resolved against the parent scope.
 
-Studio opens this node in a floating subworkflow panel. The panel renders the
-inline body with the same canvas, node cards, ports and edges as the root
-workflow, so its internal nodes look and navigate like external nodes. Nested
-`core.Subworkflow` nodes open recursively, with a breadcrumb to walk back. The
-panel is currently a read-only preview; edit the body through the configuration
-JSON or the `workflow` field.
+Studio expands this node in place on the current canvas. The node is replaced
+by a dashed container holding the nested nodes and edges at the same size and
+styling as ordinary nodes; nested `core.Subworkflow` nodes expand recursively.
+The container is a read-only preview for now, so edit the body through the
+configuration JSON or the `workflow` field.
 
 * Ports: in `in` (any) → out `out` (object: `iterations`, `nodes_executed`, `status`)
 * Policy: always allowed (nested nodes keep their own permissions)

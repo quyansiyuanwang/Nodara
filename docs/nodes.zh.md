@@ -172,9 +172,9 @@
 失败，因此可以用 `failure` 边恢复。`workflow` 始终按作者编写的原始配置执行，不会使用外层模板解析后的
 视图；只有 `iterations`、`while`、`until` 和 `output_var` 会按父作用域解析。
 
-Studio 会用浮动的子工作流面板打开该节点。面板使用与根工作流相同的画布、节点卡片、端口和连线，
-因此内部节点看起来、用起来都与外部节点一致；嵌套的 `core.Subworkflow` 可以继续递归打开，并通过
-面包屑返回。面板目前是只读预览；内联体的编辑仍通过配置 JSON 或 `workflow` 字段完成。
+Studio 会在当前画布上原地展开该节点：节点被替换成一个虚线容器，容器内的节点和连线使用与普通节点
+相同的尺寸和样式；嵌套的 `core.Subworkflow` 可以继续递归展开。容器目前是只读预览，内联体的编辑仍
+通过配置 JSON 或 `workflow` 字段完成。
 
 * 端口：in `in`（any）→ out `out`（object：`iterations`、`nodes_executed`、`status`）
 * 策略：始终放行（嵌套节点保留各自权限）

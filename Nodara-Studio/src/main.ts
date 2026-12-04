@@ -57,7 +57,6 @@ import { RegionPicker } from "./ui/region-picker";
 import { installResizer } from "./ui/resizer";
 import { RunDialog } from "./ui/run-dialog";
 import { RunPanel } from "./ui/run-panel";
-import { parseSubworkflow } from "./ui/subworkflow-view";
 import { deriveRunControls, RunBlockReason, RunControls, ValidationState } from "./ui/run-controls";
 import {
   annotateToolbarShortcuts,
@@ -139,7 +138,6 @@ class Studio {
 
   private readonly palette: Palette;
   private readonly canvas: Canvas;
-  private activeCanvas: Canvas;
   private readonly inspector: Inspector;
   private readonly log: EventLog;
   private readonly agents: AgentPanel;
@@ -148,10 +146,6 @@ class Studio {
   private readonly extensionsPanel: ExtensionPanel;
   private readonly runDialog: RunDialog;
   private readonly regionPicker: RegionPicker;
-  private readonly subworkflowPanel: HTMLElement;
-  private subworkflowCanvas: Canvas | null = null;
-  private subworkflowLevels: Array<{ workflow: Workflow; title: string; nodeId: string }> = [];
-  private subworkflowDrag: { startX: number; startY: number; left: number; top: number } | null = null;
   private readonly features = new FeatureRegistry();
   private activeTab = storedDrawerTab();
   private agentPoll: number | null = null;
@@ -168,20 +162,13 @@ class Studio {
       onStatus: (message) => this.pushLocal(message),
       descriptorFor: (nodeType) => this.descriptors.get(nodeType),
       onViewChange: (scale) => this.updateZoomLabel(scale),
-      onActivate: () => {
-        this.activeCanvas = this.canvas;
-      },
-      onOpenSubworkflow: (nodeId) => this.openSubworkflow(nodeId),
     });
-    this.activeCanvas = this.canvas;
-    this.subworkflowPanel = element("subworkflow-panel");
     // The canvas must exist before the palette can call back into it, so the
     // palette is constructed with a lazy reference rather than a captured value.
     this.palette = new Palette(element("palette"), {
-      onAdd: (descriptor) => this.activeCanvas.addNodeAtViewportCenter(descriptor),
-      onDragStart: (descriptor, event) => this.activeCanvas.beginPaletteDrag(descriptor, event),
-      allowed: (descriptor) =>
-        nodeTypeAdmission(this.activeWorkflow(), descriptor.node_type),
+      onAdd: (descriptor) => this.canvas.addNodeAtViewportCenter(descriptor),
+      onDragStart: (descriptor, event) => this.canvas.beginPaletteDrag(descriptor, event),
+      allowed: (descriptor) => nodeTypeAdmission(this.workflow, descriptor.node_type),
     });
     this.regionPicker = new RegionPicker(
       element<HTMLDialogElement>("region-picker"),
@@ -251,7 +238,6 @@ class Studio {
     this.showTab(this.activeTab);
     this.bindToolbar();
     this.bindResizers();
-    this.bindSubworkflowPanel();
     this.canvas.fitToContent();
     this.updateHistoryControls();
     this.renderInspector();
@@ -586,7 +572,6 @@ class Studio {
       this.pushLocal(localizeProblem(admission.reason ?? ""));
       return false;
     }
-    this.closeSubworkflowPanel();
     applyWorkflow(this.workflow, next);
     pruneWorkflowGroups(this.workflow);
     this.runOverrides.clear();
@@ -665,7 +650,6 @@ class Studio {
   }
 
   private restoreHistory(snapshot: string): void {
-    this.closeSubworkflowPanel();
     applyWorkflow(this.workflow, JSON.parse(snapshot) as Workflow);
     saveDraft(this.workflow);
     this.runOverrides.clear();
@@ -747,185 +731,6 @@ class Studio {
     this.renderJson();
     this.renderProblems();
     this.updateRunControls();
-  }
-
-  private activeWorkflow(): Workflow {
-    const level = this.subworkflowLevels[this.subworkflowLevels.length - 1];
-    return level?.workflow ?? this.workflow;
-  }
-
-  /** Open the inline body of a `core.Subworkflow` in the floating panel. */
-  private openSubworkflow(nodeId: string, workflow: Workflow = this.workflow): void {
-    const node = workflow.nodes.find((candidate) => candidate.id === nodeId);
-    if (!node) return;
-    const parsed = parseSubworkflow(node);
-    if (!parsed) {
-      this.pushLocal(t("canvas.subworkflowInvalid"));
-      return;
-    }
-    this.subworkflowLevels = [
-      {
-        workflow: structuredClone(parsed.workflow),
-        title: node.label ?? nodeId,
-        nodeId,
-      },
-    ];
-    this.showSubworkflowPanel();
-  }
-
-  private openNestedSubworkflow(nodeId: string): void {
-    const current = this.activeWorkflow();
-    const node = current.nodes.find((candidate) => candidate.id === nodeId);
-    if (!node) return;
-    const parsed = parseSubworkflow(node);
-    if (!parsed) {
-      this.pushLocal(t("canvas.subworkflowInvalid"));
-      return;
-    }
-    this.subworkflowLevels.push({
-      workflow: structuredClone(parsed.workflow),
-      title: node.label ?? nodeId,
-      nodeId,
-    });
-    this.showSubworkflowPanel();
-  }
-
-  private resetSubworkflowCanvas(): void {
-    const svg = element<SVGSVGElement>("subworkflow-canvas");
-    const viewport = svg.querySelector("#subworkflow-viewport");
-    if (!viewport) return;
-    viewport.replaceChildren();
-    const namespace = "http://www.w3.org/2000/svg";
-    const edges = document.createElementNS(namespace, "g");
-    edges.id = "subworkflow-edges";
-    edges.classList.add("edges");
-    const nodes = document.createElementNS(namespace, "g");
-    nodes.id = "subworkflow-nodes";
-    nodes.classList.add("nodes");
-    const pending = document.createElementNS(namespace, "path");
-    pending.id = "subworkflow-pending-edge";
-    pending.classList.add("edge", "edge--pending", "is-hidden");
-    viewport.append(edges, nodes, pending);
-  }
-
-  private showSubworkflowPanel(): void {
-    const level = this.subworkflowLevels[this.subworkflowLevels.length - 1];
-    if (!level) return;
-    this.subworkflowPanel.hidden = false;
-    if (!this.subworkflowPanel.style.left) {
-      const left = Math.max(24, window.innerWidth - 984);
-      this.subworkflowPanel.style.left = `${left}px`;
-      this.subworkflowPanel.style.top = "72px";
-    }
-
-    this.subworkflowCanvas?.destroy();
-    this.resetSubworkflowCanvas();
-    const svg = element<SVGSVGElement>("subworkflow-canvas");
-    this.subworkflowCanvas = new Canvas(
-      svg,
-      level.workflow,
-      {
-        onChange: () => undefined,
-        onSelect: () => undefined,
-        onStatus: (message) => this.pushLocal(message),
-        descriptorFor: (nodeType) => this.descriptors.get(nodeType),
-        onOpenSubworkflow: (id) => this.openNestedSubworkflow(id),
-        onActivate: () => {
-          if (this.subworkflowCanvas) this.activeCanvas = this.subworkflowCanvas;
-        },
-      },
-      {
-        ids: {
-          viewport: "subworkflow-viewport",
-          nodes: "subworkflow-nodes",
-          edges: "subworkflow-edges",
-          pendingEdge: "subworkflow-pending-edge",
-        },
-        readOnly: true,
-        markerPrefix: "panel-",
-      },
-    );
-    this.subworkflowCanvas.autoLayout();
-    this.subworkflowCanvas.render();
-    this.renderSubworkflowBreadcrumb();
-    window.requestAnimationFrame(() => this.subworkflowCanvas?.fitToContent());
-  }
-
-  private renderSubworkflowBreadcrumb(): void {
-    const breadcrumb = element("subworkflow-breadcrumb");
-    breadcrumb.replaceChildren();
-    const crumb = (label: string, current: boolean, onClick: () => void) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "subworkflow-panel__crumb";
-      if (current) button.classList.add("subworkflow-panel__crumb--current");
-      button.textContent = label;
-      button.disabled = current;
-      button.addEventListener("click", onClick);
-      breadcrumb.appendChild(button);
-    };
-    crumb(this.workflow.metadata.name, this.subworkflowLevels.length === 0, () => {
-      this.closeSubworkflowPanel();
-    });
-    this.subworkflowLevels.forEach((level, index) => {
-      const separator = document.createElement("span");
-      separator.className = "subworkflow-panel__separator";
-      separator.textContent = "›";
-      breadcrumb.appendChild(separator);
-      const current = index === this.subworkflowLevels.length - 1;
-      crumb(level.title, current, () => {
-        this.subworkflowLevels = this.subworkflowLevels.slice(0, index + 1);
-        this.showSubworkflowPanel();
-      });
-    });
-  }
-
-  private closeSubworkflowPanel(): void {
-    this.subworkflowPanel.hidden = true;
-    this.subworkflowCanvas?.destroy();
-    this.subworkflowCanvas = null;
-    this.subworkflowLevels = [];
-    this.activeCanvas = this.canvas;
-    this.renderInspector();
-  }
-
-  private bindSubworkflowPanel(): void {
-    element("subworkflow-close").addEventListener("click", () => this.closeSubworkflowPanel());
-    element("subworkflow-fit").addEventListener("click", () => this.subworkflowCanvas?.fitToContent());
-    const header = element("subworkflow-panel-header");
-    header.addEventListener("pointerdown", (event) => {
-      if ((event.target as Element).closest("button")) return;
-      const rect = this.subworkflowPanel.getBoundingClientRect();
-      this.subworkflowDrag = {
-        startX: event.clientX,
-        startY: event.clientY,
-        left: rect.left,
-        top: rect.top,
-      };
-      event.preventDefault();
-    });
-    window.addEventListener("pointermove", (event) => {
-      if (!this.subworkflowDrag) return;
-      const drag = this.subworkflowDrag;
-      const left = Math.max(
-        0,
-        Math.min(window.innerWidth - 160, drag.left + event.clientX - drag.startX),
-      );
-      const top = Math.max(
-        0,
-        Math.min(window.innerHeight - 80, drag.top + event.clientY - drag.startY),
-      );
-      this.subworkflowPanel.style.left = `${left}px`;
-      this.subworkflowPanel.style.top = `${top}px`;
-    });
-    window.addEventListener("pointerup", () => {
-      this.subworkflowDrag = null;
-    });
-    window.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && !this.subworkflowPanel.hidden) {
-        this.closeSubworkflowPanel();
-      }
-    });
   }
 
   /** Called after every real workflow edit. */

@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Studio replaces the floating subworkflow panel with an in-place dashed container on the current canvas. The container holds normal-sized nested node cards and edges, replaces the subworkflow node when expanded, collapses back in place, and recurses into nested subworkflows.
+
 ## [2.4.2] — floating subworkflow panel - 2026-12-05
 
 ### Changed

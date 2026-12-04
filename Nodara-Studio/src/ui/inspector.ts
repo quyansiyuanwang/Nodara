@@ -49,15 +49,10 @@ export interface InspectorHandlers {
 export class Inspector {
   constructor(
     private readonly root: HTMLElement,
-    private workflow: Workflow,
+    private readonly workflow: Workflow,
     private readonly descriptorFor: (nodeType: string) => NodeDescriptor | undefined,
     private readonly handlers: InspectorHandlers,
   ) {}
-
-  /** Point the panel at the workflow currently owning the selection. */
-  setWorkflow(workflow: Workflow): void {
-    this.workflow = workflow;
-  }
 
   private section(titleKey: string, key: string, defaultOpen = true): HTMLElement {
     const details = document.createElement("details");
