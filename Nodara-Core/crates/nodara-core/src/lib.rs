@@ -32,6 +32,7 @@ pub mod expr;
 pub mod extension;
 pub mod policy;
 pub mod registry;
+pub mod subworkflow;
 
 pub use audit::{
     AuditCategory, AuditLog, AuditRecord, InMemoryAuditLog, JsonlAuditLog, NullAuditLog,
@@ -51,3 +52,4 @@ pub use policy::{
     CapabilityRequest, Decision, DefaultPolicy, DenyAllPolicy, PolicyChain,
 };
 pub use registry::CapabilityRegistry;
+pub use subworkflow::{SubworkflowResult, SubworkflowRunner};

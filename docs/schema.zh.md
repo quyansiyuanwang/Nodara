@@ -163,6 +163,8 @@
 | `WF150` | warning | `{{模板}}` 引用了未声明的变量 |
 | `WF151` | warning | 节点 `condition` 引用了未声明的变量 |
 | `WF152` | warning | 连线 `condition` 引用了未声明的变量 |
+| `WF160` | error | `core.Subworkflow` 的内联体不是合法的工作流文档 |
+| `WF161` | error | 嵌套的 `core.Subworkflow` 层级超过上限 |
 
 严格程度可在每次调用时配置（`reject_cycles`、`require_start`、`require_end`、
 `warn_unreachable`、`warn_dead_end`、`check_variable_references`）。

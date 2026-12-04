@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `core.Subworkflow` runs an inline workflow document once or repeatedly, using `iterations`, `while` and `until` to express loops without putting a cycle in the graph. Nested nodes share the parent run's control, events, artefacts, policy, approvals, audit log and node budget; variables merge back after every iteration and nested ids are prefixed for observability.
+- Capability-aware validation now walks `core.Subworkflow` bodies recursively and reports `WF160` (invalid nested document) and `WF161` (nesting depth exceeded).
+- `examples/skyfire.json` converts the RecognizerFramework `SkyFire.json` script, and `docs/recognizer-framework-migration*.md` documents the protocol mapping and the remaining semantic differences.
+
 ## [2.3.1] — installer version fix - 2026-11-24
 
 ### Fixed

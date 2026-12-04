@@ -16,6 +16,8 @@ Every file here is a workflow document in the current format
 | `failure-branch.json` | A `failure` edge recovering from a node error without `continue_on_error` |
 | `capture-preview.json` | Shows one control edge and one explicit data edge carrying the captured PNG artifact into Log |
 | `window-find.json` | A plugin-provided node type (`windows.Window.Find`) |
+| `subworkflow-loop.json` | `core.Subworkflow` repeating an inline body and merging its counter |
+| `skyfire.json` | RecognizerFramework `SkyFire.json` converted to a Nodara DAG; needs the game and its image assets |
 | `legacy/v1-hello-world.json` | A pre-v2 document, kept as a migration fixture |
 
 ## Running them

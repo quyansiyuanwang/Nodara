@@ -1,0 +1,111 @@
+{
+  "$schema": "../Nodara-Core/schema/workflow.schema.json",
+  "schema_version": "2.1",
+  "id": "workflow.subworkflow-loop",
+  "metadata": {
+    "name": "Subworkflow loop",
+    "description": "Runs an inline workflow three times and logs the merged counter.",
+    "tags": [
+      "core",
+      "loop",
+      "subworkflow"
+    ]
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "type": "core.Start",
+      "label": "Start"
+    },
+    {
+      "id": "loop",
+      "type": "core.Subworkflow",
+      "label": "Repeat three times",
+      "config": {
+        "workflow": {
+          "id": "workflow.subworkflow-loop.body",
+          "metadata": {
+            "name": "Increment body"
+          },
+          "nodes": [
+            {
+              "id": "start",
+              "type": "core.Start"
+            },
+            {
+              "id": "tick",
+              "type": "core.Calculate",
+              "config": {
+                "expression": "count + 1",
+                "output_var": "count"
+              }
+            },
+            {
+              "id": "end",
+              "type": "core.End"
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "kind": "control",
+              "source": "start",
+              "target": "tick"
+            },
+            {
+              "id": "e2",
+              "kind": "control",
+              "source": "tick",
+              "target": "end"
+            }
+          ],
+          "variables": {
+            "count": {
+              "value": 0,
+              "description": "Counter carried across iterations."
+            }
+          }
+        },
+        "iterations": 3,
+        "output_var": "loop_result"
+      }
+    },
+    {
+      "id": "report",
+      "type": "core.Log",
+      "config": {
+        "message": "count={{count}} after {{loop_result.iterations}} iteration(s)"
+      }
+    },
+    {
+      "id": "end",
+      "type": "core.End"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "kind": "control",
+      "source": "start",
+      "target": "loop"
+    },
+    {
+      "id": "e2",
+      "kind": "control",
+      "source": "loop",
+      "target": "report"
+    },
+    {
+      "id": "e3",
+      "kind": "control",
+      "source": "report",
+      "target": "end"
+    }
+  ],
+  "variables": {
+    "count": {
+      "value": 0,
+      "description": "Counter incremented by the inline workflow."
+    }
+  }
+}

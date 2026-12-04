@@ -111,7 +111,7 @@ Every matrix job runs the same gates:
   tagged commit;
 - `nodara-cli --version`, `validate`, `simulate`, `run`, `inspect` and
   `extensions --json` succeed;
-- `nodara-runtime` answers `/api/v1/health` with 2 plugins and 19 node types,
+- `nodara-runtime` answers `/api/v1/health` with 2 plugins and 22 node types,
   `/api/v1/plugins` has no failures, `/api/v1/extensions` is non-empty, and
   `/api/v1/schema/workflow` returns a schema.
 

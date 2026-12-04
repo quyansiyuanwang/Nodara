@@ -2,8 +2,8 @@
 
 > English: [nodes.md](nodes.md)
 
-这里是默认构建随附的节点类型目录：6 个核心节点、3 个系统节点、3 个输入节点、4 个窗口节点、
-桌面捕获与 2 个视觉节点。部署方可以通过安装插件扩展它们 —— 调用 `GET /api/v1/node-types`，
+这里是默认构建随附的节点类型目录：7 个核心节点、3 个系统节点、3 个输入节点、4 个窗口节点、
+桌面捕获与截图索引、2 个视觉节点以及邮件摘要。部署方可以通过安装插件扩展它们 —— 调用 `GET /api/v1/node-types`，
 或运行 `nodara-cli simulate <工作流>` 查看某个文档需要哪些节点类型 —— 发布的工作流 schema 也会随之增长。
 
 每个条目列出端口、策略行为与全部配置项。同样的信息可由 `GET /api/v1/node-types` 机器读取，
@@ -41,6 +41,7 @@
 | `core.Calculate` | Core | in `in` → out `result` | — |
 | `core.CalculateMany` | Core | in `in` → out `out` | — |
 | `core.SetVariable` | Core | in `in` → out `out` | — |
+| `core.Subworkflow` | Core | in `in` → out `out` | — |
 | `system.Delay` | System | in `in` → out `out` | — |
 | `system.Clipboard` | System | in `in` → out `out` | `clipboard` |
 | `system.Command` | System | in `in` → out `out`、`stderr`、`exit_code`、`success`、`pid` | `process.execute` |
@@ -52,8 +53,10 @@
 | `windows.Window.Focus` | Window | in `in` → out `out` | `window.control` |
 | `windows.Window.Capture` | Window | in `in` → out `artifact` | `screen.capture` |
 | `windows.Desktop.Capture` | Desktop | in `in` → out `artifact` | `screen.capture` |
+| `desktop.ScreenshotIndex` | Desktop | out `digest` | `desktop.list` |
 | `vision.TemplateMatch` | Vision | in `in` → out `match` | `vision.analyze` |
 | `vision.Ocr` | Vision | in `in` → out `text` | `vision.analyze` |
+| `mail.Digest` | Mail | in `digest` → out `message`、`delivery` | `mail.send` |
 
 ## Core（核心）
 
@@ -156,6 +159,50 @@
 ```json
 { "id": "remember", "type": "core.SetVariable",
   "config": { "name": "greeting", "value": "Hello, {{name}}!" } }
+```
+
+### `core.Subworkflow` — Subworkflow
+
+在当前运行中执行一段内联工作流，执行一次或多次。内联体是一份完整的工作流文档（`id`、`core.Start`、
+`core.End`、节点、边和变量）。它共享父运行的暂停/取消控制、事件流、产物存储、策略、审批、审计与
+节点预算。嵌套节点与边的 ID 会加上 `<节点ID>#<轮次>/` 前缀，事件和审计记录因此可以区分。每轮以父作用域
+变量覆盖内联体默认值作为种子，并在轮次结束后把变量合并回父作用域。
+
+节点本身始终放行；每个嵌套节点仍按自己的权限单独授权。嵌套层级上限为 8 层。内联运行失败会使本节点
+失败，因此可以用 `failure` 边恢复。`workflow` 始终按作者编写的原始配置执行，不会使用外层模板解析后的
+视图；只有 `iterations`、`while`、`until` 和 `output_var` 会按父作用域解析。
+
+* 端口：in `in`（any）→ out `out`（object：`iterations`、`nodes_executed`、`status`）
+* 策略：始终放行（嵌套节点保留各自权限）
+
+| 配置项 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `workflow` | object | **是** | — | 完整的内联工作流文档，必须包含 `id`、`core.Start` 与 `core.End`。 |
+| `iterations` | integer | 否 | `1` | 最大轮次，`1`–`100000`。支持 `{{max_pages}}` 这类精确模板。 |
+| `while` | string | 否 | — | 每轮开始前求值的表达式；为假时停止循环。 |
+| `until` | string | 否 | — | 每轮结束后求值的表达式；为真时停止循环。 |
+| `output_var` | string | 否 | — | 可选，用于接收汇总对象的变量名。 |
+
+```json
+{ "id": "retry", "type": "core.Subworkflow",
+  "config": {
+    "workflow": {
+      "id": "workflow.retry-body",
+      "nodes": [
+        { "id": "start", "type": "core.Start" },
+        { "id": "tick", "type": "core.Calculate",
+          "config": { "expression": "count + 1", "output_var": "count" } },
+        { "id": "end", "type": "core.End" }
+      ],
+      "edges": [
+        { "id": "e1", "kind": "control", "source": "start", "target": "tick" },
+        { "id": "e2", "kind": "control", "source": "tick", "target": "end" }
+      ],
+      "variables": { "count": { "value": 0 } }
+    },
+    "iterations": 3,
+    "output_var": "retry_result"
+  } }
 ```
 
 ## System（系统）

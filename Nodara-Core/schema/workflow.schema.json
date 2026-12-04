@@ -323,6 +323,29 @@
           "if": {
             "properties": {
               "type": {
+                "const": "core.Subworkflow"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "config": {
+                "$ref": "#/definitions/NodeConfig.core.Subworkflow"
+              },
+              "type": {
+                "const": "core.Subworkflow",
+                "description": "Runs an inline workflow, optionally repeating it"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
                 "const": "desktop.ScreenshotIndex"
               }
             },
@@ -948,6 +971,46 @@
       "title": "Start configuration",
       "type": "object",
       "x-nodara-node-type": "core.Start"
+    },
+    "NodeConfig.core.Subworkflow": {
+      "additionalProperties": false,
+      "description": "Runs an inline workflow, optionally repeating it",
+      "properties": {
+        "iterations": {
+          "default": 1,
+          "description": "Maximum number of times to run the inline workflow. `while` and `until` can stop it earlier.",
+          "maximum": 100000,
+          "minimum": 1,
+          "title": "Iterations",
+          "type": "integer"
+        },
+        "output_var": {
+          "description": "Optional variable receiving the summary object (`iterations`, `nodes_executed`, `status`).",
+          "title": "Output variable",
+          "type": "string"
+        },
+        "until": {
+          "description": "Expression evaluated after each iteration. A true result stops the loop.",
+          "title": "Until",
+          "type": "string"
+        },
+        "while": {
+          "description": "Expression evaluated before each iteration. A false result stops the loop.",
+          "title": "While",
+          "type": "string"
+        },
+        "workflow": {
+          "$ref": "#",
+          "description": "Inline workflow document to execute. It needs an `id`, a `core.Start` and a `core.End`, and may contain any installed node type.",
+          "title": "Workflow"
+        }
+      },
+      "required": [
+        "workflow"
+      ],
+      "title": "Subworkflow configuration",
+      "type": "object",
+      "x-nodara-node-type": "core.Subworkflow"
     },
     "NodeConfig.desktop.ScreenshotIndex": {
       "additionalProperties": false,
@@ -1850,6 +1913,7 @@
         "core.Log",
         "core.SetVariable",
         "core.Start",
+        "core.Subworkflow",
         "desktop.ScreenshotIndex",
         "mail.Digest",
         "system.Clipboard",

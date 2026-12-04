@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use nodara_schema::{NodeDescriptor, PortDescriptor, PortKind, ValueType};
+use nodara_schema::{NodeDescriptor, PortDescriptor, PortKind, RunStatus, ValueType, Workflow};
 
 use crate::context::ExecutionContext;
 use crate::error::{NodeError, NodeResult};
@@ -430,6 +430,179 @@ impl NodeExecutor for SetVariableExecutor {
     }
 }
 
+/// `core.Subworkflow`: runs an inline workflow, optionally repeating it.
+#[derive(Debug, Default)]
+pub struct SubworkflowExecutor;
+
+impl NodeExecutor for SubworkflowExecutor {
+    fn descriptor(&self) -> NodeDescriptor {
+        NodeDescriptor {
+            inputs: vec![port("in", "In", PortKind::Input, ValueType::Any, false)],
+            outputs: vec![port(
+                "out",
+                "Out",
+                PortKind::Output,
+                ValueType::Object,
+                false,
+            )],
+            config_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "workflow": {
+                        "$ref": "#",
+                        "title": "Workflow",
+                        "description": "Inline workflow document to execute. It needs an `id`, \
+                                        a `core.Start` and a `core.End`, and may contain any \
+                                        installed node type."
+                    },
+                    "iterations": {
+                        "type": "integer",
+                        "title": "Iterations",
+                        "description": "Maximum number of times to run the inline workflow. \
+                                        `while` and `until` can stop it earlier.",
+                        "minimum": 1,
+                        "maximum": 100000,
+                        "default": 1
+                    },
+                    "while": {
+                        "type": "string",
+                        "title": "While",
+                        "description": "Expression evaluated before each iteration. A false \
+                                        result stops the loop."
+                    },
+                    "until": {
+                        "type": "string",
+                        "title": "Until",
+                        "description": "Expression evaluated after each iteration. A true \
+                                        result stops the loop."
+                    },
+                    "output_var": {
+                        "type": "string",
+                        "title": "Output variable",
+                        "description": "Optional variable receiving the summary object \
+                                        (`iterations`, `nodes_executed`, `status`)."
+                    }
+                },
+                "required": ["workflow"],
+                "additionalProperties": false
+            }),
+            allows_additional_config: false,
+            ..NodeDescriptor::new("core.Subworkflow", "Subworkflow", "Core")
+                .with_description("Runs an inline workflow, optionally repeating it")
+        }
+    }
+
+    fn execute(&self, input: NodeInput, context: &mut ExecutionContext) -> NodeResult<NodeOutput> {
+        let raw = input.config.get("workflow").ok_or_else(|| {
+            NodeError::InvalidConfig("missing inline `workflow` document".to_string())
+        })?;
+        let body: Workflow = serde_json::from_value(raw.clone()).map_err(|error| {
+            NodeError::InvalidConfig(format!("invalid inline `workflow` document: {error}"))
+        })?;
+
+        let iterations = match input.resolved_config.get("iterations") {
+            None => 1,
+            Some(value) => value.as_i64().ok_or_else(|| {
+                NodeError::InvalidConfig("`iterations` must be an integer".to_string())
+            })?,
+        };
+        if !(1..=100_000).contains(&iterations) {
+            return Err(NodeError::InvalidConfig(
+                "`iterations` must be between 1 and 100000".to_string(),
+            ));
+        }
+        let iterations = iterations as u32;
+
+        let while_expr = optional_string(&input, "while")?;
+        let until_expr = optional_string(&input, "until")?;
+        let output_var = optional_string(&input, "output_var")?;
+
+        let mut executed = 0u32;
+        let mut total_nodes = 0usize;
+        let mut last_status = RunStatus::Completed;
+
+        for iteration in 1..=iterations {
+            context.check_cancelled()?;
+            if let Some(expression) = &while_expr {
+                let value =
+                    evaluate_expression(expression, context.variables()).map_err(|error| {
+                        NodeError::InvalidConfig(format!(
+                            "`while` expression `{expression}`: {error}"
+                        ))
+                    })?;
+                if value == 0.0 || value.is_nan() {
+                    break;
+                }
+            }
+
+            let mut seed = context.variables().clone();
+            seed.insert(
+                "subworkflow_iteration".to_string(),
+                serde_json::json!(iteration),
+            );
+
+            let result = context.run_subworkflow(
+                body.clone(),
+                seed,
+                format!("{}#{}", input.node_id, iteration),
+            )?;
+
+            executed += 1;
+            total_nodes += result.nodes_executed;
+            last_status = result.status;
+            for (name, value) in &result.variables {
+                context.set_variable(name.clone(), value.clone());
+            }
+
+            if result.status != RunStatus::Completed {
+                let failure = result.failure.unwrap_or_else(|| crate::engine::RunFailure {
+                    code: "E_SUBWORKFLOW".to_string(),
+                    message: "inline workflow failed".to_string(),
+                });
+                return Err(NodeError::Execution(format!(
+                    "inline workflow `{}` failed in iteration {iteration}: {} ({})",
+                    body.id, failure.message, failure.code
+                )));
+            }
+
+            if let Some(expression) = &until_expr {
+                let value =
+                    evaluate_expression(expression, context.variables()).map_err(|error| {
+                        NodeError::InvalidConfig(format!(
+                            "`until` expression `{expression}`: {error}"
+                        ))
+                    })?;
+                if value != 0.0 && !value.is_nan() {
+                    break;
+                }
+            }
+        }
+
+        let summary = serde_json::json!({
+            "iterations": executed,
+            "nodes_executed": total_nodes,
+            "status": serde_json::to_value(last_status).unwrap_or(serde_json::Value::Null),
+        });
+        if let Some(name) = output_var.filter(|name| !name.trim().is_empty()) {
+            context.set_variable(name, summary.clone());
+        }
+        Ok(NodeOutput::new().with_output("out", summary))
+    }
+}
+
+fn optional_string(input: &NodeInput, key: &str) -> NodeResult<Option<String>> {
+    match input.resolved_config.get(key) {
+        None => Ok(None),
+        Some(serde_json::Value::String(value)) if !value.trim().is_empty() => {
+            Ok(Some(value.clone()))
+        }
+        Some(serde_json::Value::String(_)) => Ok(None),
+        Some(_) => Err(NodeError::InvalidConfig(format!(
+            "`{key}` must be a string"
+        ))),
+    }
+}
+
 /// Register every built-in executor.
 pub fn register_builtins(registry: &mut CapabilityRegistry) {
     registry
@@ -439,5 +612,6 @@ pub fn register_builtins(registry: &mut CapabilityRegistry) {
         .register(CalculateExecutor)
         .register(CalculateManyExecutor)
         .register(DelayExecutor)
-        .register(SetVariableExecutor);
+        .register(SetVariableExecutor)
+        .register(SubworkflowExecutor);
 }

@@ -171,6 +171,8 @@ optional `hint`:
 | `WF150` | warning | `{{template}}` references an undeclared variable |
 | `WF151` | warning | Node `condition` references an undeclared variable |
 | `WF152` | warning | Edge `condition` references an undeclared variable |
+| `WF160` | error | A `core.Subworkflow` body is not a valid workflow document |
+| `WF161` | error | Nested `core.Subworkflow` bodies exceed the depth limit |
 
 The strictness is configurable per call (`reject_cycles`, `require_start`,
 `require_end`, `warn_unreachable`, `warn_dead_end`,

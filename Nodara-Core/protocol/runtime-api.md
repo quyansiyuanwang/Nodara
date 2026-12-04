@@ -153,6 +153,10 @@ Diagnostic codes:
 | `WF144` | error | `result_port` is not declared by the node descriptor |
 | `WF145` | error | `result_var` is empty |
 | `WF150` | warning | `{{variable}}` is undeclared |
+| `WF151` | warning | node `condition` references an undeclared variable |
+| `WF152` | warning | edge `condition` references an undeclared variable |
+| `WF160` | error | a `core.Subworkflow` body is not a valid workflow document |
+| `WF161` | error | nested `core.Subworkflow` bodies exceed the depth limit |
 
 ## Running
 

@@ -7,6 +7,7 @@
 //! an autonomous agent without special cases.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -18,12 +19,13 @@ use nodara_schema::{
 use crate::audit::{AuditCategory, AuditLog, AuditRecord, NullAuditLog};
 use crate::context::{ArtifactStore, ExecutionContext};
 use crate::control::RunControl;
-use crate::error::{ExecutionError, NodeError};
+use crate::error::{ExecutionError, NodeError, NodeResult};
 use crate::events::{EventBus, EventSink, NullEventSink};
 use crate::executor::NodeInput;
 use crate::expr::evaluate_expression;
 use crate::policy::{ApprovalHandler, AutoApprove, CapabilityPolicy, DefaultPolicy};
 use crate::registry::CapabilityRegistry;
+use crate::subworkflow::{SubworkflowResult, SubworkflowRunner};
 
 /// Tunables for a run.
 #[derive(Debug, Clone)]
@@ -329,7 +331,6 @@ impl WorkflowEngine {
 
     /// Execute a workflow synchronously on the calling thread.
     pub fn run(&self, request: RunRequest, control: &RunControl) -> RunOutcome {
-        let started = Instant::now();
         let run_id = request
             .run_id
             .clone()
@@ -339,12 +340,41 @@ impl WorkflowEngine {
             .artifacts
             .unwrap_or_else(|| Arc::new(ArtifactStore::new()));
         let approval = request.approval.unwrap_or_else(|| self.approval.clone());
-        let start_paused = request.start_paused;
-        let workflow = request.workflow;
-        let seeded = seeded_variables(&workflow, &request.variables);
+        let scope = RunScope {
+            run_id,
+            bus,
+            artifacts,
+            control: control.clone(),
+            approval,
+            budget: Arc::new(AtomicUsize::new(self.options.max_nodes)),
+            executed: Arc::new(AtomicUsize::new(0)),
+            inherited_secrets: Arc::new(HashSet::new()),
+            validate: self.options.validate,
+            lifecycle: true,
+            finish_control: true,
+            start_paused: request.start_paused,
+        };
+        self.execute(request.workflow, request.variables, scope, 0, None)
+            .outcome
+    }
+
+    fn execute(
+        &self,
+        mut workflow: Workflow,
+        overrides: BTreeMap<String, serde_json::Value>,
+        scope: RunScope,
+        depth: usize,
+        prefix: Option<&str>,
+    ) -> RunResult {
+        let started = Instant::now();
+        let run_id = scope.run_id.clone();
+        let seeded = seeded_variables(&workflow, &overrides);
+        let executed_before = scope.executed.load(Ordering::SeqCst);
+        let control = scope.control.clone();
+        let bus = scope.bus.clone();
 
         // --- static validation ----------------------------------------------
-        if self.options.validate {
+        if scope.validate {
             let report = validate_with(&workflow, self.registry.as_ref(), &self.options.validation);
             if !report.is_valid() {
                 let message = format!(
@@ -352,40 +382,50 @@ impl WorkflowEngine {
                     workflow.id,
                     report.error_count()
                 );
-                self.audit.record(
-                    AuditRecord::new(run_id.clone(), AuditCategory::RunFinished, message.clone())
+                if scope.lifecycle {
+                    self.audit.record(
+                        AuditRecord::new(
+                            run_id.clone(),
+                            AuditCategory::RunFinished,
+                            message.clone(),
+                        )
                         .detail(serde_json::to_value(&report).unwrap_or_default()),
-                );
-                return fail_fast(
-                    run_id,
+                    );
+                }
+                return failed_result(
+                    &scope,
                     started,
-                    &bus,
-                    control,
                     seeded,
                     "E_VALIDATION",
                     message,
+                    executed_before,
                 );
             }
         }
 
+        if let Some(prefix) = prefix {
+            workflow = prefix_workflow(workflow, prefix);
+        }
+
         // --- scheduling plan -------------------------------------------------
         let graph = WorkflowGraph::new(&workflow);
-        let secrets: HashSet<String> = workflow
-            .variables
-            .iter()
-            .filter(|(_, variable)| variable.secret)
-            .map(|(name, _)| name.clone())
-            .collect();
+        let mut secrets: HashSet<String> = (*scope.inherited_secrets).clone();
+        secrets.extend(
+            workflow
+                .variables
+                .iter()
+                .filter(|(_, variable)| variable.secret)
+                .map(|(name, _)| name.clone()),
+        );
 
         let Some(entry) = graph.entry_node() else {
-            return fail_fast(
-                run_id,
+            return failed_result(
+                &scope,
                 started,
-                &bus,
-                control,
                 seeded,
                 "E_NO_ENTRY_POINT",
                 "workflow has no entry point".to_string(),
+                executed_before,
             );
         };
         let entry_id = entry.id.clone();
@@ -393,14 +433,13 @@ impl WorkflowEngine {
         let order: Vec<String> = match graph.topological_order() {
             Ok(order) => order.into_iter().map(str::to_string).collect(),
             Err(error) => {
-                return fail_fast(
-                    run_id,
+                return failed_result(
+                    &scope,
                     started,
-                    &bus,
-                    control,
                     seeded,
                     "E_GRAPH",
                     error.to_string(),
+                    executed_before,
                 );
             }
         };
@@ -408,32 +447,39 @@ impl WorkflowEngine {
         let mut context = ExecutionContext::new(
             run_id.clone(),
             workflow.id.clone(),
-            seeded,
-            secrets,
-            control.clone(),
-            bus.clone(),
+            seeded.clone(),
+            secrets.clone(),
+            scope.control.clone(),
+            scope.bus.clone(),
             self.policy.clone(),
-            approval,
+            scope.approval.clone(),
             self.audit.clone(),
-            artifacts,
+            scope.artifacts.clone(),
         );
+        context.set_subworkflow_runner(Arc::new(NestedRunner {
+            engine: self.clone(),
+            scope: scope.clone(),
+            depth,
+            secrets: Arc::new(secrets),
+        }));
 
-        bus.emit(ExecutionEvent::RunStarted {
-            workflow_id: workflow.id.clone(),
-        });
-        if start_paused {
-            bus.emit(ExecutionEvent::RunPaused);
+        if scope.lifecycle {
+            bus.emit(ExecutionEvent::RunStarted {
+                workflow_id: workflow.id.clone(),
+            });
+            if scope.start_paused {
+                bus.emit(ExecutionEvent::RunPaused);
+            }
+            self.audit.record(AuditRecord::new(
+                run_id.clone(),
+                AuditCategory::RunStarted,
+                format!("run started for workflow `{}`", workflow.id),
+            ));
         }
-        self.audit.record(AuditRecord::new(
-            run_id.clone(),
-            AuditCategory::RunStarted,
-            format!("run started for workflow `{}`", workflow.id),
-        ));
 
         // --- execution -------------------------------------------------------
         let mut activated: HashSet<String> = HashSet::from([entry_id]);
         let mut node_outputs: HashMap<String, BTreeMap<String, serde_json::Value>> = HashMap::new();
-        let mut executed = 0usize;
         let mut status = RunStatus::Completed;
         let mut failure: Option<RunFailure> = None;
 
@@ -446,7 +492,7 @@ impl WorkflowEngine {
             if !activated.contains(&node_id) {
                 continue;
             }
-            if executed >= self.options.max_nodes {
+            if !take_budget(&scope.budget) {
                 status = RunStatus::Failed;
                 failure = Some(RunFailure {
                     code: "E_NODE_LIMIT".to_string(),
@@ -638,7 +684,7 @@ impl WorkflowEngine {
             );
 
             let node_started = Instant::now();
-            if !wait_interruptible(control, node.delay_before_ms) {
+            if !wait_interruptible(&control, node.delay_before_ms) {
                 status = RunStatus::Cancelled;
                 failure = Some(cancelled_failure());
                 break;
@@ -659,7 +705,7 @@ impl WorkflowEngine {
                                 node.id
                             ),
                         );
-                        if !wait_interruptible(control, retry_delay_ms(&node, attempt)) {
+                        if !wait_interruptible(&control, retry_delay_ms(&node, attempt)) {
                             break None;
                         }
                     }
@@ -675,7 +721,7 @@ impl WorkflowEngine {
 
             match execution {
                 Ok(output) => {
-                    executed += 1;
+                    scope.executed.fetch_add(1, Ordering::SeqCst);
                     let duration_ms = node_started.elapsed().as_millis() as u64;
                     for (name, value) in &output.variables {
                         context.set_variable(name.clone(), value.clone());
@@ -709,7 +755,7 @@ impl WorkflowEngine {
                         .node(node.id.clone(), node.node_type.clone()),
                     );
 
-                    if !wait_interruptible(control, node.delay_after_ms) {
+                    if !wait_interruptible(&control, node.delay_after_ms) {
                         status = RunStatus::Cancelled;
                         failure = Some(cancelled_failure());
                         break;
@@ -806,54 +852,199 @@ impl WorkflowEngine {
         context.set_node(None);
         // The outcome feeds run snapshots and CLI reports, so it carries the
         // redacted scope; raw secret values never leave the execution context.
+        let raw_variables = context.variables().clone();
         let variables = context.redacted_variables();
         let duration_ms = started.elapsed().as_millis() as u64;
+        let total_executed = scope.executed.load(Ordering::SeqCst);
+        let nodes_executed = total_executed.saturating_sub(executed_before);
 
-        match status {
-            RunStatus::Completed => {
-                bus.emit(ExecutionEvent::RunCompleted {
-                    nodes_executed: executed,
-                    duration_ms,
-                });
+        if scope.lifecycle {
+            match status {
+                RunStatus::Completed => {
+                    bus.emit(ExecutionEvent::RunCompleted {
+                        nodes_executed: total_executed,
+                        duration_ms,
+                    });
+                }
+                RunStatus::Cancelled => {
+                    bus.emit(ExecutionEvent::RunCancelled {
+                        reason: failure.as_ref().map(|f| f.message.clone()),
+                    });
+                }
+                _ => {
+                    let reported = failure.clone().unwrap_or(RunFailure {
+                        code: "E_UNKNOWN".to_string(),
+                        message: "unknown failure".to_string(),
+                    });
+                    bus.emit(ExecutionEvent::RunFailed {
+                        code: reported.code,
+                        message: reported.message,
+                    });
+                }
             }
-            RunStatus::Cancelled => {
-                bus.emit(ExecutionEvent::RunCancelled {
-                    reason: failure.as_ref().map(|f| f.message.clone()),
-                });
-            }
-            _ => {
-                let reported = failure.clone().unwrap_or(RunFailure {
-                    code: "E_UNKNOWN".to_string(),
-                    message: "unknown failure".to_string(),
-                });
-                bus.emit(ExecutionEvent::RunFailed {
-                    code: reported.code,
-                    message: reported.message,
-                });
-            }
+            self.audit.record(
+                AuditRecord::new(
+                    run_id.clone(),
+                    AuditCategory::RunFinished,
+                    format!("run finished with status {status:?}"),
+                )
+                .detail(serde_json::json!({
+                    "nodes_executed": total_executed,
+                    "duration_ms": duration_ms,
+                    "failure": failure,
+                })),
+            );
         }
-        self.audit.record(
-            AuditRecord::new(
-                run_id.clone(),
-                AuditCategory::RunFinished,
-                format!("run finished with status {status:?}"),
-            )
-            .detail(serde_json::json!({
-                "nodes_executed": executed,
-                "duration_ms": duration_ms,
-                "failure": failure,
-            })),
-        );
-        control.finish();
+        if scope.finish_control {
+            control.finish();
+        }
 
-        RunOutcome {
-            run_id,
-            status,
-            nodes_executed: executed,
+        RunResult {
+            outcome: RunOutcome {
+                run_id,
+                status,
+                nodes_executed: total_executed,
+                variables,
+                duration_ms,
+                failure,
+            },
+            raw_variables,
+            nodes_executed,
+        }
+    }
+}
+
+/// State shared by a top-level run and every nested workflow it starts.
+#[derive(Clone)]
+struct RunScope {
+    run_id: String,
+    bus: Arc<EventBus>,
+    artifacts: Arc<ArtifactStore>,
+    control: RunControl,
+    approval: Arc<dyn ApprovalHandler>,
+    budget: Arc<AtomicUsize>,
+    executed: Arc<AtomicUsize>,
+    inherited_secrets: Arc<HashSet<String>>,
+    validate: bool,
+    lifecycle: bool,
+    finish_control: bool,
+    start_paused: bool,
+}
+
+/// One execution result, with both the public outcome and the raw scope.
+struct RunResult {
+    outcome: RunOutcome,
+    raw_variables: BTreeMap<String, serde_json::Value>,
+    nodes_executed: usize,
+}
+
+/// Runs nested workflows with the parent run's control, events and budget.
+struct NestedRunner {
+    engine: WorkflowEngine,
+    scope: RunScope,
+    depth: usize,
+    secrets: Arc<HashSet<String>>,
+}
+
+impl SubworkflowRunner for NestedRunner {
+    fn run_subworkflow(
+        &self,
+        workflow: Workflow,
+        variables: BTreeMap<String, serde_json::Value>,
+        prefix: String,
+    ) -> NodeResult<SubworkflowResult> {
+        if self.depth >= nodara_schema::MAX_SUBWORKFLOW_DEPTH {
+            return Err(NodeError::InvalidConfig(format!(
+                "subworkflow nesting exceeds {} levels",
+                nodara_schema::MAX_SUBWORKFLOW_DEPTH
+            )));
+        }
+
+        let mut child = self.scope.clone();
+        child.lifecycle = false;
+        child.finish_control = false;
+        child.validate = false;
+        child.start_paused = false;
+        child.inherited_secrets = self.secrets.clone();
+
+        let result = self.engine.execute(
+            workflow,
             variables,
-            duration_ms,
-            failure,
+            child,
+            self.depth + 1,
+            Some(prefix.as_str()),
+        );
+
+        if result.outcome.status == RunStatus::Cancelled {
+            return Err(NodeError::Cancelled);
         }
+
+        Ok(SubworkflowResult {
+            status: result.outcome.status,
+            variables: result.raw_variables,
+            nodes_executed: result.nodes_executed,
+            duration_ms: result.outcome.duration_ms,
+            failure: result.outcome.failure,
+        })
+    }
+}
+
+/// Prefix every nested node and edge id so events and audit records stay unique.
+fn prefix_workflow(mut workflow: Workflow, prefix: &str) -> Workflow {
+    for node in &mut workflow.nodes {
+        node.id = format!("{prefix}/{}", node.id);
+    }
+    for edge in &mut workflow.edges {
+        edge.id = format!("{prefix}/{}", edge.id);
+        edge.source = format!("{prefix}/{}", edge.source);
+        edge.target = format!("{prefix}/{}", edge.target);
+    }
+    workflow
+}
+
+/// Reserve one node from the shared run budget.
+fn take_budget(budget: &AtomicUsize) -> bool {
+    budget
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
+            value.checked_sub(1)
+        })
+        .is_ok()
+}
+
+/// Build the outcome for a run that failed before its execution loop started.
+fn failed_result(
+    scope: &RunScope,
+    started: Instant,
+    raw_variables: BTreeMap<String, serde_json::Value>,
+    code: &str,
+    message: String,
+    executed_before: usize,
+) -> RunResult {
+    let duration_ms = started.elapsed().as_millis() as u64;
+    if scope.lifecycle {
+        scope.bus.emit(ExecutionEvent::RunFailed {
+            code: code.to_string(),
+            message: message.clone(),
+        });
+    }
+    if scope.finish_control {
+        scope.control.finish();
+    }
+    let total_executed = scope.executed.load(Ordering::SeqCst);
+    RunResult {
+        outcome: RunOutcome {
+            run_id: scope.run_id.clone(),
+            status: RunStatus::Failed,
+            nodes_executed: total_executed,
+            variables: raw_variables.clone(),
+            duration_ms,
+            failure: Some(RunFailure {
+                code: code.to_string(),
+                message,
+            }),
+        },
+        raw_variables,
+        nodes_executed: total_executed.saturating_sub(executed_before),
     }
 }
 
@@ -875,34 +1066,6 @@ fn cancelled_failure() -> RunFailure {
     RunFailure {
         code: "E_CANCELLED".to_string(),
         message: "run cancelled".to_string(),
-    }
-}
-
-/// Emit a failure terminal event, release any waiters and produce an outcome.
-fn fail_fast(
-    run_id: String,
-    started: Instant,
-    bus: &EventBus,
-    control: &RunControl,
-    variables: BTreeMap<String, serde_json::Value>,
-    code: &str,
-    message: String,
-) -> RunOutcome {
-    bus.emit(ExecutionEvent::RunFailed {
-        code: code.to_string(),
-        message: message.clone(),
-    });
-    control.finish();
-    RunOutcome {
-        run_id,
-        status: RunStatus::Failed,
-        nodes_executed: 0,
-        variables,
-        duration_ms: started.elapsed().as_millis() as u64,
-        failure: Some(RunFailure {
-            code: code.to_string(),
-            message,
-        }),
     }
 }
 

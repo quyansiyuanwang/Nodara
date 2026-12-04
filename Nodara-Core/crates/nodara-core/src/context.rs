@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use nodara_schema::{ExecutionEvent, LogLevel};
+use nodara_schema::{ExecutionEvent, LogLevel, Workflow};
 use parking_lot::Mutex;
 
 use crate::audit::{AuditCategory, AuditLog, AuditRecord};
@@ -16,6 +16,7 @@ use crate::control::RunControl;
 use crate::error::NodeError;
 use crate::events::EventBus;
 use crate::policy::{ApprovalHandler, CapabilityPolicy, CapabilityRequest, Decision};
+use crate::subworkflow::{SubworkflowResult, SubworkflowRunner};
 
 /// Metadata for a stored artefact.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -115,6 +116,7 @@ pub struct ExecutionContext {
     approval: Arc<dyn ApprovalHandler>,
     audit: Arc<dyn AuditLog>,
     artifacts: Arc<ArtifactStore>,
+    runner: Option<Arc<dyn SubworkflowRunner>>,
 }
 
 impl std::fmt::Debug for ExecutionContext {
@@ -155,7 +157,28 @@ impl ExecutionContext {
             approval,
             audit,
             artifacts,
+            runner: None,
         }
+    }
+
+    /// Install the nested-workflow runner used by `core.Subworkflow`.
+    pub fn set_subworkflow_runner(&mut self, runner: Arc<dyn SubworkflowRunner>) {
+        self.runner = Some(runner);
+    }
+
+    /// Run an inline workflow through the engine that owns this context.
+    pub fn run_subworkflow(
+        &mut self,
+        workflow: Workflow,
+        variables: BTreeMap<String, serde_json::Value>,
+        prefix: String,
+    ) -> Result<SubworkflowResult, NodeError> {
+        let runner = self.runner.as_ref().ok_or_else(|| {
+            NodeError::Unsupported(
+                "nested workflows are not available in this execution context".to_string(),
+            )
+        })?;
+        runner.run_subworkflow(workflow, variables, prefix)
     }
 
     /// Run identifier.

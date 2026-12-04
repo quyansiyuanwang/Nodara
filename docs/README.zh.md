@@ -26,6 +26,7 @@
 | [releasing.zh.md](releasing.zh.md) · [English](releasing.md) | 版本模型、一条命令发布、CI 门禁、发布资产与故障恢复 |
 | [schema.zh.md](schema.zh.md) · [English](schema.md) | 逐个 JSON Schema 文档的逐字段说明，以及工作流 schema 如何产生编辑器内容提示 |
 | [nodes.zh.md](nodes.zh.md) · [English](nodes.md) | 节点目录：端口、权限与全部配置项 |
+| [recognizer-framework-migration.zh.md](recognizer-framework-migration.zh.md) · [English](recognizer-framework-migration.md) | RecognizerFramework 脚本到 Nodara 的映射，包含 SkyFire 转换 |
 
 ## 快速上手（英文）
 

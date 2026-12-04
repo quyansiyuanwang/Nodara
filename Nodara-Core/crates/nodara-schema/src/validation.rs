@@ -198,6 +198,15 @@ pub fn validate_with_options(
     index: Option<&dyn NodeTypeIndex>,
     options: &ValidationOptions,
 ) -> ValidationReport {
+    validate_with_depth(workflow, index, options, 0)
+}
+
+fn validate_with_depth(
+    workflow: &Workflow,
+    index: Option<&dyn NodeTypeIndex>,
+    options: &ValidationOptions,
+    depth: usize,
+) -> ValidationReport {
     let mut report = ValidationReport::default();
 
     if !is_compatible_schema_version(&workflow.schema_version) {
@@ -581,6 +590,59 @@ pub fn validate_with_options(
         }
     }
 
+    for (i, node) in workflow.nodes.iter().enumerate() {
+        if node.node_type != crate::workflow::SUBWORKFLOW_NODE_TYPE {
+            continue;
+        }
+        let Some(value) = node.config.get(crate::workflow::SUBWORKFLOW_CONFIG_KEY) else {
+            continue;
+        };
+        let path = format!(
+            "/nodes/{i}/config/{}",
+            crate::workflow::SUBWORKFLOW_CONFIG_KEY
+        );
+        if depth >= crate::workflow::MAX_SUBWORKFLOW_DEPTH {
+            report.push(
+                Diagnostic::new(
+                    Severity::Error,
+                    "WF161",
+                    format!(
+                        "node `{}` nests workflows deeper than {} levels",
+                        node.id,
+                        crate::workflow::MAX_SUBWORKFLOW_DEPTH
+                    ),
+                    &path,
+                )
+                .node(&node.id)
+                .hint("flatten the nested workflows or raise the runtime depth limit"),
+            );
+            continue;
+        }
+        let nested: Workflow = match serde_json::from_value(value.clone()) {
+            Ok(nested) => nested,
+            Err(error) => {
+                report.push(
+                    Diagnostic::new(
+                        Severity::Error,
+                        "WF160",
+                        format!("node `{}` has an invalid nested workflow: {error}", node.id),
+                        &path,
+                    )
+                    .node(&node.id)
+                    .hint("the nested value must be a complete workflow document with an `id`"),
+                );
+                continue;
+            }
+        };
+        let nested_report = validate_with_depth(&nested, index, options, depth + 1);
+        for mut diagnostic in nested_report.diagnostics {
+            diagnostic.path = format!("{path}{}", diagnostic.path);
+            diagnostic.node_id = Some(node.id.clone());
+            diagnostic.edge_id = None;
+            report.push(diagnostic);
+        }
+    }
+
     if options.check_variable_references {
         let mut declared: HashSet<&str> = workflow.variables.keys().map(String::as_str).collect();
         // Runtime-provided after the first failed executor call.
@@ -630,7 +692,16 @@ pub fn validate_with_options(
         }
         let mut reported: HashSet<(String, String)> = HashSet::new();
         for node in &workflow.nodes {
-            for reference in collect_variable_references(&node.config) {
+            let reference_config = if node.node_type == crate::workflow::SUBWORKFLOW_NODE_TYPE {
+                let mut config = node.config.clone();
+                if let Some(object) = config.as_object_mut() {
+                    object.remove(crate::workflow::SUBWORKFLOW_CONFIG_KEY);
+                }
+                config
+            } else {
+                node.config.clone()
+            };
+            for reference in collect_variable_references(&reference_config) {
                 if is_declared_reference(&declared, &reference) {
                     continue;
                 }

@@ -106,6 +106,16 @@ Two properties fall out of this shape:
   truthy. Nodes that are never activated are never executed, which is what makes
   a single graph express both branches without a dedicated branch node.
 
+`core.Subworkflow` keeps the graph itself acyclic while still expressing loops:
+the node runs an inline workflow through a nested `WorkflowEngine::execute` on
+the same thread. The nested run shares the parent's `RunControl`, event bus,
+artefact store, policy, approvals, audit log and node budget; nested node and
+edge ids are prefixed with `<node-id>#<iteration>/`. The inline body is seeded
+with the parent scope (parent values win over body defaults), and its raw
+variables merge back after each iteration. A depth limit and the shared node
+budget bound recursive or runaway nesting; a nested failure fails the node so a
+`failure` edge can recover it.
+
 ## Policy and audit
 
 Permission is enforced in the runtime, never in a prompt:

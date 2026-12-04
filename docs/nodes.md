@@ -2,9 +2,9 @@
 
 > 中文版：[nodes.zh.md](nodes.zh.md)
 
-This is the catalogue of the node types the default build ships: six core
+This is the catalogue of the node types the default build ships: seven core
 nodes, three system nodes, three input nodes, four window nodes, desktop capture
-and two vision nodes. A deployment can add more by installing plugins — call
+and screenshot indexing, two vision nodes, and mail digest. A deployment can add more by installing plugins — call
 `GET /api/v1/node-types`, or run `nodara-cli simulate <workflow>` to see which node
 types a document needs — and the published workflow schema grows with them.
 
@@ -48,6 +48,7 @@ The same information is machine-readable from `GET /api/v1/node-types`, and
 | `core.Calculate` | Core | in `in` → out `result` | — |
 | `core.CalculateMany` | Core | in `in` → out `out` | — |
 | `core.SetVariable` | Core | in `in` → out `out` | — |
+| `core.Subworkflow` | Core | in `in` → out `out` | — |
 | `system.Delay` | System | in `in` → out `out` | — |
 | `system.Clipboard` | System | in `in` → out `out` | `clipboard` |
 | `system.Command` | System | in `in` → out `out`, `stderr`, `exit_code`, `success`, `pid` | `process.execute` |
@@ -59,8 +60,10 @@ The same information is machine-readable from `GET /api/v1/node-types`, and
 | `windows.Window.Focus` | Window | in `in` → out `out` | `window.control` |
 | `windows.Window.Capture` | Window | in `in` → out `artifact` | `screen.capture` |
 | `windows.Desktop.Capture` | Desktop | in `in` → out `artifact` | `screen.capture` |
+| `desktop.ScreenshotIndex` | Desktop | out `digest` | `desktop.list` |
 | `vision.TemplateMatch` | Vision | in `in` → out `match` | `vision.analyze` |
 | `vision.Ocr` | Vision | in `in` → out `text` | `vision.analyze` |
+| `mail.Digest` | Mail | in `digest` → out `message`, `delivery` | `mail.send` |
 
 ## Core
 
@@ -171,6 +174,55 @@ renames data.
 ```json
 { "id": "remember", "type": "core.SetVariable",
   "config": { "name": "greeting", "value": "Hello, {{name}}!" } }
+```
+
+### `core.Subworkflow` — Subworkflow
+
+Runs an inline workflow document once, or repeatedly, inside the current run.
+The body is a complete workflow document (`id`, `core.Start`, `core.End`, nodes,
+edges and variables). It shares the parent run's control, event stream, artefact
+store, policy, approvals, audit log and node budget. Nested node and edge ids
+are prefixed with `<node-id>#<iteration>/`, so events and audit records remain
+distinguishable. Variables are seeded from the parent scope (parent values win
+over the body's defaults) and merged back after every iteration.
+
+The node itself is always allowed; every nested node is authorised individually.
+Nesting is limited to eight levels. A nested failure fails this node, so a
+`failure` edge can recover it. The `workflow` value is executed from the
+authored configuration, not from the resolved template view; only `iterations`,
+`while`, `until` and `output_var` are resolved against the parent scope.
+
+* Ports: in `in` (any) → out `out` (object: `iterations`, `nodes_executed`, `status`)
+* Policy: always allowed (nested nodes keep their own permissions)
+
+| Key | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `workflow` | object | **yes** | — | Complete inline workflow document with an `id`, a `core.Start` and a `core.End`. |
+| `iterations` | integer | no | `1` | Maximum number of iterations, `1`–`100000`. Exact templates such as `{{max_pages}}` are accepted. |
+| `while` | string | no | — | Expression evaluated before each iteration; a false result stops the loop. |
+| `until` | string | no | — | Expression evaluated after each iteration; a true result stops the loop. |
+| `output_var` | string | no | — | Optional variable receiving the summary object. |
+
+```json
+{ "id": "retry", "type": "core.Subworkflow",
+  "config": {
+    "workflow": {
+      "id": "workflow.retry-body",
+      "nodes": [
+        { "id": "start", "type": "core.Start" },
+        { "id": "tick", "type": "core.Calculate",
+          "config": { "expression": "count + 1", "output_var": "count" } },
+        { "id": "end", "type": "core.End" }
+      ],
+      "edges": [
+        { "id": "e1", "kind": "control", "source": "start", "target": "tick" },
+        { "id": "e2", "kind": "control", "source": "tick", "target": "end" }
+      ],
+      "variables": { "count": { "value": 0 } }
+    },
+    "iterations": 3,
+    "output_var": "retry_result"
+  } }
 ```
 
 ## System

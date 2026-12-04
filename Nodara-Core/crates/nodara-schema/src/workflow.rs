@@ -14,6 +14,15 @@ use crate::version::SCHEMA_VERSION;
 /// Conventional file name for a workflow document on disk.
 pub const WORKFLOW_FILE: &str = "workflow.json";
 
+/// Built-in node type that runs an inline workflow, optionally repeatedly.
+pub const SUBWORKFLOW_NODE_TYPE: &str = "core.Subworkflow";
+
+/// Configuration key holding the inline workflow document.
+pub const SUBWORKFLOW_CONFIG_KEY: &str = "workflow";
+
+/// Maximum nesting depth for `core.Subworkflow` bodies.
+pub const MAX_SUBWORKFLOW_DEPTH: usize = 8;
+
 fn default_schema_version() -> String {
     SCHEMA_VERSION.to_string()
 }

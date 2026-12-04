@@ -1,0 +1,385 @@
+{
+  "$schema": "../Nodara-Core/schema/workflow.schema.json",
+  "schema_version": "2.1",
+  "id": "workflow.skyfire",
+  "metadata": {
+    "name": "SkyFire",
+    "description": "RecognizerFramework SkyFire.json converted to Nodara. Clicks unfired friends, checks the wing, fires with F, exits with ESC and flips pages up to 20 times. Requires the game window at the original screen coordinates and the images under D:/oprenv/opr/res/images/sky_fire/pc/.",
+    "tags": [
+      "recognizer-framework",
+      "sky",
+      "loop"
+    ]
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "type": "core.Start",
+      "label": "Start"
+    },
+    {
+      "id": "enter_delay",
+      "type": "system.Delay",
+      "label": "Enter delay (1000 ms)",
+      "config": {
+        "duration_ms": 1000
+      }
+    },
+    {
+      "id": "pages",
+      "type": "core.Subworkflow",
+      "label": "Scan pages",
+      "config": {
+        "iterations": "{{max_pages}}",
+        "workflow": {
+          "id": "workflow.skyfire.page",
+          "metadata": {
+            "name": "SkyFire page"
+          },
+          "nodes": [
+            {
+              "id": "start",
+              "type": "core.Start"
+            },
+            {
+              "id": "reset_found",
+              "type": "core.SetVariable",
+              "config": {
+                "name": "unfired_found",
+                "value": true
+              }
+            },
+            {
+              "id": "friends",
+              "type": "core.Subworkflow",
+              "label": "Click unfired friends",
+              "config": {
+                "iterations": "{{max_friends_per_page}}",
+                "while": "unfired_found",
+                "workflow": {
+                  "id": "workflow.skyfire.friend",
+                  "metadata": {
+                    "name": "SkyFire friend"
+                  },
+                  "nodes": [
+                    {
+                      "id": "start",
+                      "type": "core.Start"
+                    },
+                    {
+                      "id": "capture_unfired",
+                      "type": "windows.Desktop.Capture",
+                      "label": "Capture desktop for unfired",
+                      "config": {
+                        "x": 0,
+                        "y": 0,
+                        "output_var": "unfired_shot"
+                      }
+                    },
+                    {
+                      "id": "match_unfired",
+                      "type": "vision.TemplateMatch",
+                      "label": "Find unfired friend",
+                      "config": {
+                        "frame": "{{unfired_shot.id}}",
+                        "template": "D:/oprenv/opr/res/images/sky_fire/pc/unfired--2-3.png",
+                        "threshold": 0.88,
+                        "region_x": 120,
+                        "region_y": 290,
+                        "region_width": 1400,
+                        "region_height": 830,
+                        "fail_if_missing": true,
+                        "output_var": "unfired"
+                      }
+                    },
+                    {
+                      "id": "click_unfired",
+                      "type": "windows.Input.Mouse",
+                      "label": "Click unfired friend",
+                      "config": {
+                        "action": "click",
+                        "x": "{{unfired.center_x}}",
+                        "y": "{{unfired.center_y}}",
+                        "duration_ms": 5
+                      }
+                    },
+                    {
+                      "id": "capture_wing",
+                      "type": "windows.Desktop.Capture",
+                      "label": "Capture desktop for wing",
+                      "config": {
+                        "x": 0,
+                        "y": 0,
+                        "output_var": "wing_shot"
+                      },
+                      "delay_before_ms": 80
+                    },
+                    {
+                      "id": "match_wing",
+                      "type": "vision.TemplateMatch",
+                      "label": "Check friend view",
+                      "config": {
+                        "frame": "{{wing_shot.id}}",
+                        "template": "D:/oprenv/opr/res/images/sky_fire/pc/wing--2-3.png",
+                        "threshold": 0.7,
+                        "region_x": 780,
+                        "region_y": 65,
+                        "region_width": 130,
+                        "region_height": 130,
+                        "fail_if_missing": true,
+                        "output_var": "wing"
+                      }
+                    },
+                    {
+                      "id": "fire",
+                      "type": "windows.Input.Keyboard",
+                      "label": "Press F",
+                      "config": {
+                        "keys": "f",
+                        "action": "type"
+                      },
+                      "delay_before_ms": 350,
+                      "delay_after_ms": 10
+                    },
+                    {
+                      "id": "exit",
+                      "type": "windows.Input.Keyboard",
+                      "label": "Press ESC",
+                      "config": {
+                        "keys": "esc",
+                        "action": "type"
+                      },
+                      "delay_before_ms": 10,
+                      "delay_after_ms": 500
+                    },
+                    {
+                      "id": "set_continue",
+                      "type": "core.SetVariable",
+                      "config": {
+                        "name": "unfired_found",
+                        "value": true
+                      }
+                    },
+                    {
+                      "id": "set_stop",
+                      "type": "core.SetVariable",
+                      "config": {
+                        "name": "unfired_found",
+                        "value": false
+                      }
+                    },
+                    {
+                      "id": "end",
+                      "type": "core.End"
+                    }
+                  ],
+                  "edges": [
+                    {
+                      "id": "e1",
+                      "kind": "control",
+                      "source": "start",
+                      "target": "capture_unfired"
+                    },
+                    {
+                      "id": "e2",
+                      "kind": "control",
+                      "source": "capture_unfired",
+                      "target": "match_unfired"
+                    },
+                    {
+                      "id": "e3",
+                      "kind": "control",
+                      "source": "match_unfired",
+                      "target": "click_unfired",
+                      "branch": "success"
+                    },
+                    {
+                      "id": "e4",
+                      "kind": "control",
+                      "source": "match_unfired",
+                      "target": "set_stop",
+                      "branch": "failure"
+                    },
+                    {
+                      "id": "e5",
+                      "kind": "control",
+                      "source": "click_unfired",
+                      "target": "capture_wing"
+                    },
+                    {
+                      "id": "e6",
+                      "kind": "control",
+                      "source": "capture_wing",
+                      "target": "match_wing"
+                    },
+                    {
+                      "id": "e7",
+                      "kind": "control",
+                      "source": "match_wing",
+                      "target": "fire",
+                      "branch": "success"
+                    },
+                    {
+                      "id": "e8",
+                      "kind": "control",
+                      "source": "match_wing",
+                      "target": "set_continue",
+                      "branch": "failure"
+                    },
+                    {
+                      "id": "e9",
+                      "kind": "control",
+                      "source": "fire",
+                      "target": "exit"
+                    },
+                    {
+                      "id": "e10",
+                      "kind": "control",
+                      "source": "exit",
+                      "target": "set_continue"
+                    },
+                    {
+                      "id": "e11",
+                      "kind": "control",
+                      "source": "set_continue",
+                      "target": "end"
+                    },
+                    {
+                      "id": "e12",
+                      "kind": "control",
+                      "source": "set_stop",
+                      "target": "end"
+                    }
+                  ],
+                  "variables": {
+                    "unfired_found": {
+                      "value": true,
+                      "description": "Whether the page may still contain unfired friends."
+                    },
+                    "unfired_shot": {
+                      "value": null,
+                      "description": "Latest desktop capture used for unfired matching."
+                    },
+                    "unfired": {
+                      "value": null,
+                      "description": "Latest unfired match result."
+                    },
+                    "wing_shot": {
+                      "value": null,
+                      "description": "Latest desktop capture used for wing matching."
+                    },
+                    "wing": {
+                      "value": null,
+                      "description": "Latest wing match result."
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "id": "next_page",
+              "type": "windows.Input.Keyboard",
+              "label": "Press C to flip page",
+              "config": {
+                "keys": "c",
+                "action": "type"
+              },
+              "delay_before_ms": 50,
+              "delay_after_ms": 1000
+            },
+            {
+              "id": "end",
+              "type": "core.End"
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "kind": "control",
+              "source": "start",
+              "target": "reset_found"
+            },
+            {
+              "id": "e2",
+              "kind": "control",
+              "source": "reset_found",
+              "target": "friends"
+            },
+            {
+              "id": "e3",
+              "kind": "control",
+              "source": "friends",
+              "target": "next_page"
+            },
+            {
+              "id": "e4",
+              "kind": "control",
+              "source": "next_page",
+              "target": "end"
+            }
+          ],
+          "variables": {
+            "max_friends_per_page": {
+              "value": 20,
+              "description": "Safety cap for one page; the original script has no bound."
+            },
+            "unfired_found": {
+              "value": true,
+              "description": "Reset before each page and cleared when no unfired friend remains."
+            },
+            "unfired_shot": {
+              "value": null,
+              "description": "Latest desktop capture used for unfired matching."
+            },
+            "unfired": {
+              "value": null,
+              "description": "Latest unfired match result."
+            },
+            "wing_shot": {
+              "value": null,
+              "description": "Latest desktop capture used for wing matching."
+            },
+            "wing": {
+              "value": null,
+              "description": "Latest wing match result."
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "end",
+      "type": "core.End"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "kind": "control",
+      "source": "start",
+      "target": "enter_delay"
+    },
+    {
+      "id": "e2",
+      "kind": "control",
+      "source": "enter_delay",
+      "target": "pages"
+    },
+    {
+      "id": "e3",
+      "kind": "control",
+      "source": "pages",
+      "target": "end"
+    }
+  ],
+  "variables": {
+    "max_pages": {
+      "value": 20,
+      "description": "NextPage-PC.limits.maxCount in the original script."
+    },
+    "max_friends_per_page": {
+      "value": 20,
+      "description": "Safety cap for one page; the original script has no bound."
+    }
+  }
+}

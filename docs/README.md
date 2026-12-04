@@ -27,6 +27,7 @@ examples. When a document changes, change both.
 | [releasing.md](releasing.md) · [中文](releasing.zh.md) | Version model, one-command release, CI gates, published assets and recovery |
 | [schema.md](schema.md) · [中文](schema.zh.md) | Every JSON Schema document, field by field, and how the workflow schema produces editor content hints |
 | [nodes.md](nodes.md) · [中文](nodes.zh.md) | Node catalogue: ports, permissions and every configuration key |
+| [recognizer-framework-migration.md](recognizer-framework-migration.md) · [中文](recognizer-framework-migration.zh.md) | Mapping RecognizerFramework scripts to Nodara, including the SkyFire conversion |
 
 ## Getting started
 

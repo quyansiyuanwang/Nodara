@@ -102,7 +102,7 @@
 - `build-info.json` 的版本、`Release`、平台、commit 与 tag 一致；
 - `nodara-cli --version`、`validate`、`simulate`、`run`、`inspect`、
   `extensions --json` 均成功；
-- `nodara-runtime` 的 `/api/v1/health` 返回 2 个插件、19 个节点类型，
+- `nodara-runtime` 的 `/api/v1/health` 返回 2 个插件、22 个节点类型，
   `/api/v1/plugins` 无 failure，`/api/v1/extensions` 非空，
   `/api/v1/schema/workflow` 返回 schema。
 

@@ -53,7 +53,7 @@ cargo run -p nodara-cli -- serve --in-process --plugin-dir plugins   # from Noda
 The runtime resolves plugins relative to its own executable and its working
 directory, so `nodara-runtime.exe` started from `target/release` — or from a
 shortcut — finds no manifests and reports `node_types=7, plugins=0` instead of
-`node_types=19, plugins=2`. Point it at the manifests explicitly:
+`node_types=22, plugins=2`. Point it at the manifests explicitly:
 
 ```powershell
 $env:NODARA_PLUGIN_DIRS = "D:\path\to\Nodara\Nodara-Core\plugins"
