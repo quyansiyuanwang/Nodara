@@ -1,6 +1,6 @@
 [package]
 name = "nodara-studio"
-version = "2.4.1"
+version = "2.4.2"
 description = "Desktop shell for Nodara Studio"
 edition = "2021"
 rust-version = "1.88"

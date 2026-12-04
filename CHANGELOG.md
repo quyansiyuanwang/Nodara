@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.4.2] — floating subworkflow panel - 2026-12-05
+
 ### Changed
 
 - Studio replaces the downward inline subworkflow expansion with a floating subworkflow panel. The panel renders the body with the normal canvas, node cards, ports and edges, can be dragged and fitted, and recurses into nested subworkflows with a breadcrumb. It is a read-only preview for now, so the main canvas stays compact.
