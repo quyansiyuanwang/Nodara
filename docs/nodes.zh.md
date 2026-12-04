@@ -172,6 +172,10 @@
 失败，因此可以用 `failure` 边恢复。`workflow` 始终按作者编写的原始配置执行，不会使用外层模板解析后的
 视图；只有 `iterations`、`while`、`until` 和 `output_var` 会按父作用域解析。
 
+Studio 会把该节点渲染成可展开的容器：节点右上角的箭头展开内联体，以只读图展示其中的节点与连线；
+嵌套的 `core.Subworkflow` 还可以继续递归展开（最多 6 层展示）。内联体的编辑仍通过配置 JSON 或
+`workflow` 字段完成，展开视图与文档是同一份数据。
+
 * 端口：in `in`（any）→ out `out`（object：`iterations`、`nodes_executed`、`status`）
 * 策略：始终放行（嵌套节点保留各自权限）
 

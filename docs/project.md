@@ -113,6 +113,11 @@ RunManager.start
 * **Branching is data-driven.** An edge without a `condition` is always taken;
   an edge with one is taken when the expression evaluates truthy. Nodes that are
   never activated never execute.
+* **Loops are explicit nodes.** The graph stays acyclic; `core.Subworkflow`
+  runs an inline workflow repeatedly with `iterations`, `while` and `until`.
+  The nested run shares the parent's control, events, artefacts, policy,
+  approvals and node budget, and merges its variables back after each iteration.
+  Studio expands the node inline and can recurse into nested subworkflows.
 * **Variables are the data channel.** Nodes publish values into the run scope
   (`SetVariable`, `output_var`, outputs) and templates read them with
   `{{name}}` interpolation; artifacts carry images and other large payloads by

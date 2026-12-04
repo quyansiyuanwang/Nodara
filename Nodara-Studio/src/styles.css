@@ -3116,6 +3116,105 @@ body {
   filter: drop-shadow(0 4px 8px var(--shadow-color));
 }
 
+/* Expanded subworkflow containers --------------------------------------- */
+.node__subworkflow-toggle,
+.subworkflow-expansion__collapse,
+.subworkflow-node__toggle {
+  cursor: pointer;
+  pointer-events: all;
+}
+
+.node__subworkflow-toggle circle,
+.subworkflow-expansion__collapse circle,
+.subworkflow-node__toggle circle {
+  fill: var(--surface-2);
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.node__subworkflow-toggle text,
+.subworkflow-expansion__collapse text,
+.subworkflow-node__toggle text {
+  fill: var(--text-dim);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.node__subworkflow-toggle:hover circle,
+.subworkflow-expansion__collapse:hover circle,
+.subworkflow-node__toggle:hover circle {
+  stroke: var(--accent);
+}
+
+.subworkflows,
+.subworkflow-expansion {
+  pointer-events: none;
+}
+
+.subworkflow-expansion__body {
+  fill: var(--surface);
+  fill-opacity: 0.97;
+  stroke: var(--line);
+  stroke-width: 1.5;
+  filter: drop-shadow(0 10px 22px var(--shadow-color));
+}
+
+.subworkflow-expansion__header {
+  fill: var(--surface-2);
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.subworkflow-expansion__title {
+  fill: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.subworkflow-expansion__summary {
+  fill: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.subworkflow-node__body {
+  fill: var(--surface-2);
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.subworkflow-node__label {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.subworkflow-node__type {
+  fill: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.subworkflow-edge {
+  fill: none;
+  stroke: var(--edge-control);
+  stroke-width: 1.4;
+  opacity: 0.9;
+}
+
+.subworkflow-edge--data {
+  stroke: var(--edge-data);
+  stroke-dasharray: 4 3;
+}
+
+.subworkflow-edge--success {
+  stroke: var(--edge-success);
+}
+
+.subworkflow-edge--failure {
+  stroke: var(--edge-failure);
+}
+
 .exec-port {
   stroke-width: 1.35;
 }

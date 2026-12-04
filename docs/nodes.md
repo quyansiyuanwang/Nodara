@@ -192,6 +192,12 @@ Nesting is limited to eight levels. A nested failure fails this node, so a
 authored configuration, not from the resolved template view; only `iterations`,
 `while`, `until` and `output_var` are resolved against the parent scope.
 
+Studio renders this node as an expandable container. The chevron on the node
+shows its inline body as a read-only graph, and nested `core.Subworkflow` nodes
+can be expanded recursively (up to six display levels). Edit the body through
+the configuration JSON or the `workflow` field; the expansion is a view of the
+same document.
+
 * Ports: in `in` (any) → out `out` (object: `iterations`, `nodes_executed`, `status`)
 * Policy: always allowed (nested nodes keep their own permissions)
 

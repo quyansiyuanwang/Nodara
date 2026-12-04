@@ -10,6 +10,14 @@
 import { localizeProblem, t } from "../i18n";
 import { nodeIcon } from "./node-icon";
 import {
+  childPath,
+  layoutSubworkflow,
+  parseSubworkflow,
+  SUBWORKFLOW_NODE_TYPE,
+  type ParsedSubworkflow,
+  type SubworkflowLayout,
+} from "./subworkflow-view";
+import {
   defaultConfig,
   edgeExists,
   nextEdgeId,
@@ -38,6 +46,21 @@ import {
 const NODE_WIDTH = 200;
 const NODE_HEIGHT = 108;
 const EDGE_MIN_HANDLE = 52;
+const MAX_SUBWORKFLOW_DEPTH = 6;
+
+function svgElement<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTagNameMap[K] {
+  return document.createElementNS("http://www.w3.org/2000/svg", tag) as SVGElementTagNameMap[K];
+}
+
+interface SubworkflowBlock {
+  path: string;
+  title: string;
+  summary: string;
+  layout: SubworkflowLayout;
+  children: SubworkflowBlock[];
+  width: number;
+  height: number;
+}
 const EDGE_MAX_HANDLE = 180;
 const EDGE_PALETTE_DRAG_THRESHOLD = 5;
 
@@ -101,8 +124,12 @@ type ContextTarget =
 export class Canvas {
   private readonly viewport: SVGGElement;
   private readonly nodesLayer: SVGGElement;
+  private readonly subworkflowsLayer: SVGGElement;
   private readonly edgesLayer: SVGGElement;
   private readonly groupsLayer: SVGGElement;
+  private readonly expandedSubworkflows = new Set<string>();
+  private subworkflowBounds: { minX: number; minY: number; maxX: number; maxY: number } | null =
+    null;
   private readonly pendingEdge: SVGPathElement;
   private readonly pendingDataEdge: SVGPathElement;
   private readonly selectionBox: SVGRectElement;
@@ -147,6 +174,9 @@ export class Canvas {
   ) {
     this.viewport = svg.querySelector("#viewport")!;
     this.nodesLayer = svg.querySelector("#nodes")!;
+    this.subworkflowsLayer = svgElement("g");
+    this.subworkflowsLayer.classList.add("subworkflows");
+    this.nodesLayer.after(this.subworkflowsLayer);
     this.edgesLayer = svg.querySelector("#edges")!;
     this.groupsLayer = document.createElementNS("http://www.w3.org/2000/svg", "g");
     this.groupsLayer.classList.add("groups");
@@ -671,10 +701,16 @@ export class Canvas {
     if (rect.width <= 0 || rect.height <= 0) return;
     const xs = this.workflow.nodes.map((node) => node.position?.x ?? 0);
     const ys = this.workflow.nodes.map((node) => node.position?.y ?? 0);
-    const minX = Math.min(...xs);
-    const minY = Math.min(...ys);
-    const maxX = Math.max(...xs.map((x) => x + NODE_WIDTH));
-    const maxY = Math.max(...ys.map((y) => y + NODE_HEIGHT));
+    let minX = Math.min(...xs);
+    let minY = Math.min(...ys);
+    let maxX = Math.max(...xs.map((x) => x + NODE_WIDTH));
+    let maxY = Math.max(...ys.map((y) => y + NODE_HEIGHT));
+    if (this.subworkflowBounds) {
+      minX = Math.min(minX, this.subworkflowBounds.minX);
+      minY = Math.min(minY, this.subworkflowBounds.minY);
+      maxX = Math.max(maxX, this.subworkflowBounds.maxX);
+      maxY = Math.max(maxY, this.subworkflowBounds.maxY);
+    }
     const contentWidth = Math.max(1, maxX - minX);
     const contentHeight = Math.max(1, maxY - minY);
     this.viewScale = Math.max(
@@ -691,6 +727,7 @@ export class Canvas {
     this.renderGroups();
     this.renderEdges();
     this.renderNodes();
+    this.renderSubworkflowExpansions();
   }
 
   /**
@@ -1393,6 +1430,36 @@ export class Canvas {
         group.appendChild(summary);
       }
 
+      if (node.type === SUBWORKFLOW_NODE_TYPE) {
+        const expanded = this.expandedSubworkflows.has(node.id);
+        const toggle = svgElement("g");
+        toggle.classList.add("node__subworkflow-toggle");
+        toggle.setAttribute("transform", `translate(${NODE_WIDTH - 18}, 14)`);
+        const circle = svgElement("circle");
+        circle.setAttribute("r", "9");
+        toggle.appendChild(circle);
+        const glyph = svgElement("text");
+        glyph.setAttribute("text-anchor", "middle");
+        glyph.setAttribute("dy", "0.35em");
+        glyph.textContent = expanded ? "▾" : "▸";
+        toggle.appendChild(glyph);
+        const title = svgElement("title");
+        title.textContent = expanded
+          ? t("canvas.subworkflowCollapse")
+          : t("canvas.subworkflowExpand");
+        toggle.appendChild(title);
+        toggle.addEventListener("pointerdown", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        });
+        toggle.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          this.toggleSubworkflow(node.id);
+        });
+        group.appendChild(toggle);
+      }
+
       if (node.breakpoint) {
         const marker = document.createElementNS("http://www.w3.org/2000/svg", "circle");
         marker.setAttribute("cx", "7");
@@ -1547,6 +1614,256 @@ export class Canvas {
     }
     this.updateSelectionVisuals();
   }
+  private toggleSubworkflow(path: string): void {
+    if (this.expandedSubworkflows.has(path)) {
+      this.expandedSubworkflows.delete(path);
+    } else {
+      this.expandedSubworkflows.add(path);
+    }
+    this.render();
+  }
+
+  private renderSubworkflowExpansions(): void {
+    this.subworkflowsLayer.replaceChildren();
+    this.subworkflowBounds = null;
+    for (const node of this.workflow.nodes) {
+      if (!this.expandedSubworkflows.has(node.id)) continue;
+      const parsed = parseSubworkflow(node);
+      if (!parsed) continue;
+      const block = this.buildSubworkflowBlock(
+        node.id,
+        node.label ?? node.id,
+        parsed,
+        0,
+      );
+      const x = node.position?.x ?? 0;
+      const y = (node.position?.y ?? 0) + NODE_HEIGHT + 18;
+      const group = svgElement("g");
+      group.classList.add("subworkflow-expansion");
+      group.setAttribute("transform", `translate(${x}, ${y})`);
+      this.renderSubworkflowBlock(group, block, 0);
+      this.subworkflowsLayer.appendChild(group);
+
+      const bounds: { minX: number; minY: number; maxX: number; maxY: number } =
+        this.subworkflowBounds ?? {
+          minX: x,
+          minY: y,
+          maxX: x,
+          maxY: y,
+        };
+      this.subworkflowBounds = {
+        minX: Math.min(bounds.minX, x),
+        minY: Math.min(bounds.minY, y),
+        maxX: Math.max(bounds.maxX, x + block.width),
+        maxY: Math.max(bounds.maxY, y + block.height),
+      };
+    }
+  }
+
+  private buildSubworkflowBlock(
+    path: string,
+    title: string,
+    parsed: ParsedSubworkflow,
+    depth: number,
+  ): SubworkflowBlock {
+    const layout = layoutSubworkflow(parsed.nodes, parsed.edges);
+    const children: SubworkflowBlock[] = [];
+    if (depth < MAX_SUBWORKFLOW_DEPTH) {
+      for (const nested of parsed.nodes) {
+        if (nested.type !== SUBWORKFLOW_NODE_TYPE) continue;
+        const nestedPath = childPath(path, nested.id);
+        if (!this.expandedSubworkflows.has(nestedPath)) continue;
+        const nestedParsed = parseSubworkflow(nested);
+        if (!nestedParsed) continue;
+        children.push(
+          this.buildSubworkflowBlock(
+            nestedPath,
+            nested.label ?? nested.id,
+            nestedParsed,
+            depth + 1,
+          ),
+        );
+      }
+    }
+    const childWidth = children.reduce(
+      (maximum, child) => Math.max(maximum, child.width + 18),
+      0,
+    );
+    const childHeight = children.reduce(
+      (total, child) => total + child.height + 14,
+      0,
+    );
+    const width = Math.max(360, layout.width, childWidth);
+    const height = layout.height + (children.length > 0 ? 14 + childHeight : 0);
+    return {
+      path,
+      title,
+      summary: t("canvas.subworkflowSummary", {
+        nodes: parsed.workflow.nodes.length,
+        edges: parsed.workflow.edges.length,
+      }),
+      layout,
+      children,
+      width,
+      height,
+    };
+  }
+
+  private renderSubworkflowBlock(
+    group: SVGGElement,
+    block: SubworkflowBlock,
+    depth: number,
+  ): void {
+    const body = svgElement("rect");
+    body.setAttribute("width", String(block.width));
+    body.setAttribute("height", String(block.height));
+    body.setAttribute("rx", "10");
+    body.classList.add("subworkflow-expansion__body");
+    group.appendChild(body);
+
+    const header = svgElement("rect");
+    header.setAttribute("width", String(block.width));
+    header.setAttribute("height", String(block.layout.headerHeight));
+    header.setAttribute("rx", "10");
+    header.classList.add("subworkflow-expansion__header");
+    group.appendChild(header);
+
+    const title = svgElement("text");
+    title.setAttribute("x", "16");
+    title.setAttribute("y", "20");
+    title.classList.add("subworkflow-expansion__title");
+    title.textContent = this.truncateNodeText(block.title, 42);
+    group.appendChild(title);
+
+    const summary = svgElement("text");
+    summary.setAttribute("x", "16");
+    summary.setAttribute("y", "35");
+    summary.classList.add("subworkflow-expansion__summary");
+    summary.textContent = block.summary;
+    group.appendChild(summary);
+
+    const collapse = svgElement("g");
+    collapse.classList.add("subworkflow-expansion__collapse");
+    collapse.setAttribute("transform", `translate(${block.width - 20}, 15)`);
+    const collapseCircle = svgElement("circle");
+    collapseCircle.setAttribute("r", "9");
+    collapse.appendChild(collapseCircle);
+    const collapseGlyph = svgElement("text");
+    collapseGlyph.setAttribute("text-anchor", "middle");
+    collapseGlyph.setAttribute("dy", "0.35em");
+    collapseGlyph.textContent = "−";
+    collapse.appendChild(collapseGlyph);
+    const collapseTitle = svgElement("title");
+    collapseTitle.textContent = t("canvas.subworkflowCollapse");
+    collapse.appendChild(collapseTitle);
+    collapse.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    collapse.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.toggleSubworkflow(block.path);
+    });
+    group.appendChild(collapse);
+
+    for (const edge of block.layout.edges) {
+      const path = svgElement("path");
+      path.setAttribute("d", this.subworkflowEdgePath(edge));
+      path.classList.add("subworkflow-edge");
+      if (edge.edge.kind === "data") path.classList.add("subworkflow-edge--data");
+      if (edge.edge.branch === "success") path.classList.add("subworkflow-edge--success");
+      if (edge.edge.branch === "failure") path.classList.add("subworkflow-edge--failure");
+      path.setAttribute(
+        "marker-end",
+        edge.edge.kind === "data" ? "url(#arrow-data)" : "url(#arrow-control)",
+      );
+      group.appendChild(path);
+    }
+
+    for (const entry of block.layout.nodes) {
+      const nested = svgElement("g");
+      nested.classList.add("subworkflow-node");
+      nested.setAttribute("transform", `translate(${entry.x}, ${entry.y})`);
+      nested.dataset.nodeId = entry.node.id;
+      const rect = svgElement("rect");
+      rect.setAttribute("width", String(entry.width));
+      rect.setAttribute("height", String(entry.height));
+      rect.setAttribute("rx", "6");
+      rect.classList.add("subworkflow-node__body");
+      nested.appendChild(rect);
+
+      const { icon } = nodeIcon(entry.node.type, 14);
+      icon.setAttribute("x", "8");
+      icon.setAttribute("y", "8");
+      nested.appendChild(icon);
+
+      const label = svgElement("text");
+      label.setAttribute("x", "28");
+      label.setAttribute("y", "22");
+      label.classList.add("subworkflow-node__label");
+      label.textContent = this.truncateNodeText(entry.node.label ?? entry.node.id, 18);
+      nested.appendChild(label);
+
+      const type = svgElement("text");
+      type.setAttribute("x", "28");
+      type.setAttribute("y", "37");
+      type.classList.add("subworkflow-node__type");
+      type.textContent = this.truncateNodeText(entry.node.type, 22);
+      nested.appendChild(type);
+
+      const details = svgElement("title");
+      details.textContent = `${entry.node.id} · ${entry.node.type}`;
+      nested.appendChild(details);
+
+      if (entry.node.type === SUBWORKFLOW_NODE_TYPE) {
+        const nestedPath = childPath(block.path, entry.node.id);
+        const expanded = this.expandedSubworkflows.has(nestedPath);
+        const toggle = svgElement("g");
+        toggle.classList.add("subworkflow-node__toggle");
+        toggle.setAttribute("transform", `translate(${entry.width - 12}, 10)`);
+        const circle = svgElement("circle");
+        circle.setAttribute("r", "7");
+        toggle.appendChild(circle);
+        const glyph = svgElement("text");
+        glyph.setAttribute("text-anchor", "middle");
+        glyph.setAttribute("dy", "0.35em");
+        glyph.textContent = expanded ? "▾" : "▸";
+        toggle.appendChild(glyph);
+        toggle.addEventListener("pointerdown", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        });
+        toggle.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          this.toggleSubworkflow(nestedPath);
+        });
+        nested.appendChild(toggle);
+      }
+
+      group.appendChild(nested);
+    }
+
+    let offset = block.layout.height + 14;
+    for (const child of block.children) {
+      const childGroup = svgElement("g");
+      childGroup.setAttribute("transform", `translate(18, ${offset})`);
+      this.renderSubworkflowBlock(childGroup, child, depth + 1);
+      group.appendChild(childGroup);
+      offset += child.height + 14;
+    }
+  }
+
+  private subworkflowEdgePath(edge: SubworkflowLayout["edges"][number]): string {
+    if (edge.sameLayer) {
+      const handle = Math.max(24, Math.abs(edge.x2 - edge.x1) * 0.4);
+      return `M ${edge.x1} ${edge.y1} C ${edge.x1 + handle} ${edge.y1}, ${edge.x2 - handle} ${edge.y2}, ${edge.x2} ${edge.y2}`;
+    }
+    const handle = Math.max(24, Math.min(70, Math.abs(edge.y2 - edge.y1) * 0.4));
+    return `M ${edge.x1} ${edge.y1} C ${edge.x1} ${edge.y1 + handle}, ${edge.x2} ${edge.y2 - handle}, ${edge.x2} ${edge.y2}`;
+  }
+
   /** Floating execution settings for one or many selected nodes. */
   private renderQuickConfig(): void {
     const nodes = this.workflow.nodes.filter((node) => this.selected.has(node.id));
