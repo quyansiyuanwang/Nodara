@@ -1,7 +1,7 @@
 {
   "id": "nodara.vision",
   "name": "Nodara Vision",
-  "version": "2.4.2",
+  "version": "2.4.3",
   "protocol_version": "1",
   "executable": "nodara-vision-plugin.exe",
   "description": "Template matching and pluggable OCR.",
