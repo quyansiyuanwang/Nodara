@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.4.0] — subworkflow loops and SkyFire migration - 2026-12-05
+
 ### Added
 
 - `core.Subworkflow` runs an inline workflow document once or repeatedly, using `iterations`, `while` and `until` to express loops without putting a cycle in the graph. Nested nodes share the parent run's control, events, artefacts, policy, approvals, audit log and node budget; variables merge back after every iteration and nested ids are prefixed for observability.
