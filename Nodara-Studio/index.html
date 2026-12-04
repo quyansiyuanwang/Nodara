@@ -170,6 +170,42 @@
       </section>
     </div>
 
+    <div id="subworkflow-panel" class="subworkflow-panel" hidden>
+      <div id="subworkflow-panel-header" class="subworkflow-panel__header">
+        <nav id="subworkflow-breadcrumb" class="subworkflow-panel__breadcrumb"></nav>
+        <div class="subworkflow-panel__actions">
+          <button id="subworkflow-fit" class="btn btn--small" type="button" data-i18n="canvas.fit">Fit</button>
+          <button id="subworkflow-close" class="btn btn--small" type="button" aria-label="Close" data-i18n-aria-label="actions.close">×</button>
+        </div>
+      </div>
+      <div class="subworkflow-panel__body">
+        <div class="canvas-wrap subworkflow-panel__canvas-wrap">
+          <svg id="subworkflow-canvas" class="canvas subworkflow-panel__canvas">
+            <defs>
+              <marker id="panel-arrow-control" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="7" refX="8" refY="3.5" orient="auto">
+                <path d="M0,0 L8,3.5 L0,7 z" fill="var(--edge-control)" />
+              </marker>
+              <marker id="panel-arrow-data" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="7" refX="8" refY="3.5" orient="auto">
+                <path d="M0,0 L8,3.5 L0,7 z" fill="var(--edge-data)" />
+              </marker>
+              <marker id="panel-arrow-success" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="7" refX="8" refY="3.5" orient="auto">
+                <path d="M0,0 L8,3.5 L0,7 z" fill="var(--edge-success)" />
+              </marker>
+              <marker id="panel-arrow-failure" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="7" refX="8" refY="3.5" orient="auto">
+                <path d="M0,0 L8,3.5 L0,7 z" fill="var(--edge-failure)" />
+              </marker>
+            </defs>
+            <g id="subworkflow-viewport">
+              <g id="subworkflow-edges" class="edges"></g>
+              <g id="subworkflow-nodes" class="nodes"></g>
+              <path id="subworkflow-pending-edge" class="edge edge--pending is-hidden" />
+            </g>
+          </svg>
+        </div>
+        <span class="subworkflow-panel__hint" data-i18n="canvas.subworkflowReadOnly">Read-only preview — edit the body through the node configuration for now.</span>
+      </div>
+    </div>
+
     <dialog id="run-dialog" class="modal"></dialog>
     <dialog id="region-picker" class="modal region-picker"></dialog>
 

@@ -37,7 +37,7 @@ interface Harness {
   descriptors: Map<string, NodeDescriptor>;
 }
 
-function harness(): Harness {
+function harness(options: { onOpenSubworkflow?: (nodeId: string) => void } = {}): Harness {
   document.body.innerHTML = `
     <svg id="canvas">
       <g id="viewport">
@@ -65,6 +65,7 @@ function harness(): Harness {
     onSelect: (nodeId) => selections.push(nodeId),
     onStatus: () => undefined,
     descriptorFor: (nodeType) => descriptors.get(nodeType),
+    onOpenSubworkflow: options.onOpenSubworkflow,
   });
   canvas.render();
   activeCanvases.push(canvas);
@@ -863,16 +864,58 @@ describe("graph editing on the canvas", () => {
     expect(viewport.getAttribute("transform")).toBe(before);
   });
 
-  it("expands and collapses a subworkflow inline", () => {
-    const { canvas, workflow } = harness();
-    const body: Workflow = {
+
+  it("opens a subworkflow from its node control and double-click", () => {
+    const opened: string[] = [];
+    const { canvas, workflow } = harness({
+      onOpenSubworkflow: (nodeId) => opened.push(nodeId),
+    });
+    workflow.nodes.push({
+      id: "sub",
+      type: "core.Subworkflow",
+      label: "Body",
+      config: {
+        workflow: {
+          id: "body",
+          schema_version: "2.1",
+          metadata: { name: "Body", tags: [] },
+          nodes: [],
+          edges: [],
+          variables: {},
+        },
+      },
+      position: { x: 320, y: 160 },
+    });
+    canvas.render();
+
+    document
+      .querySelector<SVGGElement>('[data-node-id="sub"] .node__subworkflow-open')!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(opened).toEqual(["sub"]);
+
+    document
+      .querySelector<SVGGElement>('[data-node-id="sub"]')!
+      .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(opened).toEqual(["sub", "sub"]);
+  });
+
+  it("renders a read-only nested canvas with normal nodes and blocks drag", () => {
+    document.body.innerHTML = `
+      <svg id="panel">
+        <g id="panel-viewport">
+          <g id="panel-edges"></g>
+          <g id="panel-nodes"></g>
+          <path id="panel-pending"></path>
+        </g>
+      </svg>`;
+    const workflow: Workflow = {
       id: "body",
       schema_version: "2.1",
       metadata: { name: "Body", tags: [] },
       nodes: [
-        { id: "start", type: "core.Start", config: {} },
-        { id: "log", type: "core.Log", label: "Inside", config: { message: "inside" } },
-        { id: "end", type: "core.End", config: {} },
+        { id: "start", type: "core.Start", config: {}, position: { x: 40, y: 40 } },
+        { id: "log", type: "core.Log", config: { message: "inside" }, position: { x: 300, y: 40 } },
+        { id: "end", type: "core.End", config: {}, position: { x: 560, y: 40 } },
       ],
       edges: [
         { id: "e1", kind: "control", source: "start", target: "log" },
@@ -880,105 +923,40 @@ describe("graph editing on the canvas", () => {
       ],
       variables: {},
     };
-    workflow.nodes = [
-      { id: "start", type: "core.Start", config: {}, position: { x: 80, y: 160 } },
+    let changes = 0;
+    const canvas = new Canvas(
+      document.getElementById("panel") as unknown as SVGSVGElement,
+      workflow,
       {
-        id: "sub",
-        type: "core.Subworkflow",
-        label: "Body",
-        config: { workflow: body, iterations: 2 },
-        position: { x: 320, y: 160 },
-      },
-      { id: "end", type: "core.End", config: {}, position: { x: 620, y: 160 } },
-    ];
-    workflow.edges = [
-      { id: "e1", kind: "control", source: "start", target: "sub" },
-      { id: "e2", kind: "control", source: "sub", target: "end" },
-    ];
-    canvas.render();
-
-    const toggle = document.querySelector<SVGGElement>(
-      '[data-node-id="sub"] .node__subworkflow-toggle',
-    )!;
-    expect(toggle).not.toBeNull();
-    toggle.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-
-    expect(document.querySelectorAll(".subworkflow-expansion")).toHaveLength(1);
-    expect(document.querySelectorAll(".subworkflow-node")).toHaveLength(3);
-    expect(document.querySelector(".subworkflow-expansion")?.textContent).toContain("Inside");
-
-    const collapse = document.querySelector<SVGGElement>(".subworkflow-expansion__collapse")!;
-    collapse.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    expect(document.querySelectorAll(".subworkflow-expansion")).toHaveLength(0);
-  });
-
-  it("expands nested subworkflows recursively", () => {
-    const { canvas, workflow } = harness();
-    const innerBody: Workflow = {
-      id: "inner-body",
-      schema_version: "2.1",
-      metadata: { name: "Inner body", tags: [] },
-      nodes: [
-        { id: "start", type: "core.Start", config: {} },
-        { id: "log", type: "core.Log", label: "Inner log", config: { message: "inner" } },
-        { id: "end", type: "core.End", config: {} },
-      ],
-      edges: [
-        { id: "e1", kind: "control", source: "start", target: "log" },
-        { id: "e2", kind: "control", source: "log", target: "end" },
-      ],
-      variables: {},
-    };
-    const outerBody: Workflow = {
-      id: "outer-body",
-      schema_version: "2.1",
-      metadata: { name: "Outer body", tags: [] },
-      nodes: [
-        { id: "start", type: "core.Start", config: {} },
-        {
-          id: "inner",
-          type: "core.Subworkflow",
-          label: "Inner",
-          config: { workflow: innerBody },
+        onChange: () => {
+          changes += 1;
         },
-        { id: "end", type: "core.End", config: {} },
-      ],
-      edges: [
-        { id: "e1", kind: "control", source: "start", target: "inner" },
-        { id: "e2", kind: "control", source: "inner", target: "end" },
-      ],
-      variables: {},
-    };
-    workflow.nodes = [
-      { id: "start", type: "core.Start", config: {}, position: { x: 80, y: 160 } },
-      {
-        id: "sub",
-        type: "core.Subworkflow",
-        label: "Outer",
-        config: { workflow: outerBody },
-        position: { x: 320, y: 160 },
+        onSelect: () => undefined,
+        onStatus: () => undefined,
+        descriptorFor: (nodeType) => descriptor(nodeType),
       },
-      { id: "end", type: "core.End", config: {}, position: { x: 620, y: 160 } },
-    ];
-    workflow.edges = [
-      { id: "e1", kind: "control", source: "start", target: "sub" },
-      { id: "e2", kind: "control", source: "sub", target: "end" },
-    ];
+      {
+        ids: {
+          viewport: "panel-viewport",
+          nodes: "panel-nodes",
+          edges: "panel-edges",
+          pendingEdge: "panel-pending",
+        },
+        readOnly: true,
+      },
+    );
+    activeCanvases.push(canvas);
     canvas.render();
 
-    document
-      .querySelector<SVGGElement>('[data-node-id="sub"] .node__subworkflow-toggle')!
-      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    expect(document.querySelectorAll(".subworkflow-expansion__body")).toHaveLength(1);
+    expect(document.querySelectorAll("#panel .node")).toHaveLength(3);
+    expect(document.querySelectorAll("#panel .edge-group")).toHaveLength(2);
 
-    const innerToggle = document.querySelector<SVGGElement>(
-      '.subworkflow-node[data-node-id="inner"] .subworkflow-node__toggle',
-    )!;
-    expect(innerToggle).not.toBeNull();
-    innerToggle.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-
-    expect(document.querySelectorAll(".subworkflow-expansion__body")).toHaveLength(2);
-    expect(document.querySelector(".subworkflows")?.textContent).toContain("Inner log");
+    const log = document.querySelector<SVGGElement>('#panel [data-node-id="log"]')!;
+    pointerDown(log, 320, 60);
+    window.dispatchEvent(pointerEvent("pointermove", 460, 180));
+    pointerUp(log, 460, 180);
+    expect(workflow.nodes.find((node) => node.id === "log")?.position).toEqual({ x: 300, y: 40 });
+    expect(changes).toBe(0);
   });
 
   it("pans from empty space on touch; only a tap clears the selection", () => {

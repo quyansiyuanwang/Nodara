@@ -117,7 +117,8 @@ RunManager.start
   runs an inline workflow repeatedly with `iterations`, `while` and `until`.
   The nested run shares the parent's control, events, artefacts, policy,
   approvals and node budget, and merges its variables back after each iteration.
-  Studio expands the node inline and can recurse into nested subworkflows.
+  Studio opens the body in a floating subworkflow panel that uses the normal
+  node cards and edges, and recurses into nested subworkflows with a breadcrumb.
 * **Variables are the data channel.** Nodes publish values into the run scope
   (`SetVariable`, `output_var`, outputs) and templates read them with
   `{{name}}` interpolation; artifacts carry images and other large payloads by
