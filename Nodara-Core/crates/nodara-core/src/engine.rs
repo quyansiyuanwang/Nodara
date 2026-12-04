@@ -1004,11 +1004,16 @@ fn prefix_workflow(mut workflow: Workflow, prefix: &str) -> Workflow {
 
 /// Reserve one node from the shared run budget.
 fn take_budget(budget: &AtomicUsize) -> bool {
-    budget
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
-            value.checked_sub(1)
-        })
-        .is_ok()
+    let mut current = budget.load(Ordering::SeqCst);
+    loop {
+        if current == 0 {
+            return false;
+        }
+        match budget.compare_exchange(current, current - 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return true,
+            Err(next) => current = next,
+        }
+    }
 }
 
 /// Build the outcome for a run that failed before its execution loop started.
