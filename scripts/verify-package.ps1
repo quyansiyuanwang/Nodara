@@ -269,7 +269,7 @@ try {
 
         Assert-True ($health.status -eq "ok") "runtime health status is '$($health.status)'"
         Assert-True ([int]$health.plugins -eq 2) "runtime reports $($health.plugins) plugin(s), expected 2"
-        Assert-True ([int]$health.node_types -eq 21) "runtime reports $($health.node_types) node type(s), expected 21"
+        Assert-True ([int]$health.node_types -eq 22) "runtime reports $($health.node_types) node type(s), expected 22"
         Write-Host ("ok    runtime health: {0} node types, {1} plugins" -f $health.node_types, $health.plugins)
 
         $plugins = Invoke-RestMethod -Uri "$base/plugins" -TimeoutSec 5 -NoProxy
