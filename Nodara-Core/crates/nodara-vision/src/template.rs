@@ -419,7 +419,7 @@ fn load_gray(context: &ExecutionContext, source: &str) -> NodeResult<(Vec<u8>, u
     // converted threshold keeps its original meaning.
     let rgb = image.to_rgb8();
     let mut pixels = Vec::with_capacity((width as usize) * (height as usize));
-    for pixel in rgb.as_raw().chunks_exact(3) {
+    for pixel in rgb.as_raw().as_chunks::<3>().0 {
         pixels.push(luma601(pixel[0], pixel[1], pixel[2]));
     }
     Ok((pixels, width, height))
