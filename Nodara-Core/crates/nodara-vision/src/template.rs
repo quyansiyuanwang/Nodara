@@ -4,6 +4,7 @@
 //! normalised cross-correlation, which is insensitive to uniform brightness
 //! changes. A coarse-to-fine search keeps a full-HD frame cheap to scan.
 
+use image::GenericImageView;
 use nodara_core::{ExecutionContext, NodeError, NodeExecutor, NodeInput, NodeOutput, NodeResult};
 use nodara_schema::{NodeDescriptor, PortDescriptor, PortKind, ValueType};
 
@@ -172,6 +173,18 @@ pub fn match_template(
     for oy in low_y..=high_y {
         for ox in low_x..=high_x {
             evaluate(ox, oy, &mut best);
+        }
+    }
+
+    // The coarse pass is a speed optimisation. If it did not clear the
+    // threshold, do the exact scan: a small icon can have many similar
+    // neighbours, and the true match may not be the coarse winner. This path is
+    // only taken when the caller would otherwise report "not found".
+    if best.0 < threshold {
+        for oy in 0..=max_y {
+            for ox in 0..=max_x {
+                evaluate(ox, oy, &mut best);
+            }
         }
     }
 
@@ -398,10 +411,28 @@ fn load_gray(context: &ExecutionContext, source: &str) -> NodeResult<(Vec<u8>, u
         })?
     };
     let image = image::load_from_memory(&bytes)
-        .map_err(|error| NodeError::Execution(VisionError::Image(error.to_string()).to_string()))?
-        .to_luma8();
+        .map_err(|error| NodeError::Execution(VisionError::Image(error.to_string()).to_string()))?;
     let (width, height) = image.dimensions();
-    Ok((image.into_raw(), width, height))
+    // RecognizerFramework/OpenCV converts BGR to gray with the ITU-R BT.601
+    // weights. The `image` crate defaults to BT.709, which changes the pattern
+    // enough to lower ZNCC scores on coloured icons; use the same weights so a
+    // converted threshold keeps its original meaning.
+    let rgb = image.to_rgb8();
+    let mut pixels = Vec::with_capacity((width as usize) * (height as usize));
+    for pixel in rgb.as_raw().chunks_exact(3) {
+        pixels.push(luma601(pixel[0], pixel[1], pixel[2]));
+    }
+    Ok((pixels, width, height))
+}
+
+/// ITU-R BT.601 luma, matching OpenCV's `COLOR_BGR2GRAY` conversion.
+fn luma601(red: u8, green: u8, blue: u8) -> u8 {
+    let red = f32::from(red);
+    let green = f32::from(green);
+    let blue = f32::from(blue);
+    (0.299 * red + 0.587 * green + 0.114 * blue)
+        .round()
+        .clamp(0.0, 255.0) as u8
 }
 
 #[cfg(test)]
@@ -467,6 +498,33 @@ mod tests {
     fn rejects_templates_larger_than_the_frame() {
         let result = match_template(&[0; 16], 4, 4, &[0; 25], 5, 5, 0.8);
         assert!(matches!(result, Err(VisionError::TemplateTooLarge { .. })));
+    }
+
+    #[test]
+    fn luma_uses_bt601_weights() {
+        assert_eq!(luma601(255, 0, 0), 76);
+        assert_eq!(luma601(0, 255, 0), 150);
+        assert_eq!(luma601(0, 0, 255), 29);
+        assert_eq!(luma601(255, 255, 255), 255);
+    }
+
+    #[test]
+    fn an_exact_match_is_found_even_at_a_threshold_the_coarse_pass_may_miss() {
+        let (width, height) = (40u32, 30u32);
+        let mut pixels = vec![10u8; (width * height) as usize];
+        // Put the needle far from the origin so the coarse pass has to rely on
+        // its full-resolution fallback for a high threshold.
+        let (needle, nw, nh) = needle();
+        let ox = width - nw - 1;
+        let oy = height - nh - 1;
+        for y in 0..nh {
+            for x in 0..nw {
+                pixels[((oy + y) * width + ox + x) as usize] = needle[(y * nw + x) as usize];
+            }
+        }
+        let result = match_template(&pixels, width, height, &needle, nw, nh, 0.999).unwrap();
+        assert!(result.found);
+        assert_eq!((result.x, result.y), (ox as i32, oy as i32));
     }
 
     #[test]

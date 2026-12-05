@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `vision.TemplateMatch` now converts images to grayscale with OpenCV's BT.601 weights and falls back to a full-resolution scan when the coarse pass does not clear the threshold. Converted RecognizerFramework scripts therefore see the same match scores and locations as the original `TM_CCOEFF_NORMED` implementation instead of a coarse-search false negative.
+
 ## [2.4.3] — dashed inline subworkflow container - 2026-12-05
 
 ### Changed
